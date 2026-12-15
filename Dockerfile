@@ -12,7 +12,7 @@
 
 # ── 阶段 1：安装 DSH 并编译原生模块 ────────────────────────────────
 # admin 变体预装最新 DSH（@next）到 /opt/dsh（即管理服务的安装目录，挂载空卷时自动填充、开箱即用）
-FROM node:24-slim AS dsh-builder
+FROM node:26.15.0-slim AS dsh-builder
 ARG DEV_TOOLS=none
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 make g++ \
@@ -25,7 +25,7 @@ RUN apt-get update \
     && mkdir -p /opt/dsh
 
 # ── 阶段 2：精简运行镜像 ───────────────────────────────────────────
-FROM node:24-slim
+FROM node:26.15.0-slim
 WORKDIR /app
 
 # 开发工具变体开关：none（默认，不装）| <tag 前缀>（如 devtools / devtools-min）
