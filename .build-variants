@@ -9,7 +9,7 @@
 # 特殊前缀 test：除安装下列工具外，Dockerfile 还会在 DSH 安装完毕后额外安装
 # dsh 插件（dsh plugin --profile web add github:smanx/dsh-conversation-indicator#main）。
 test|git curl wget nano jq procps ca-certificates unzip vim openssh-client zip htop tmux tree openssl python3 build-essential bash-completion|pnpm|1
-admin|openssh-client rustc openjdk-25-jdk maven golang python3 python3-pip python3-venv python3-dev build-essential git curl wget nano jq procps ca-certificates unzip vim openssh-client zip htop tmux tree openssl python3 build-essential bash-completion|pnpm|1
+admin|docker-cli docker-compose openssh-client rustc openjdk-25-jdk maven golang python3 python3-pip python3-venv python3-dev build-essential git curl wget nano jq procps ca-certificates unzip vim openssh-client zip htop tmux tree openssl python3 build-essential bash-completion|pnpm|1
 devtools|git curl wget nano jq procps ca-certificates unzip vim openssh-client zip htop tmux tree openssl python3 build-essential bash-completion|pnpm|1
 devtools-min|git curl wget nano jq procps ca-certificates unzip|pnpm|1
 # admin 变体：默认预装最新 DSH（@next，随镜像打包，开箱即用），管理台仍可自选版本安装/切换、配置 npm 源。
