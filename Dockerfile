@@ -1,14 +1,14 @@
 # DSH（DeepSeek Harness）需要 Node.js；官方 npm 包为 @deepseek-ai/dsh
 #
 # 本仓库只保留 admin 变体构建支持，基础镜像统一为 node:26.15-alpine3.25（Alpine 3.25 / musl）：
-#   - 构建阶段安装最新 DSH（@next）到 /opt/dsh，并编译原生模块 node-pty；
-#   - 运行阶段预装 DSH 到 /opt/dsh（首次挂载空卷时 Docker 自动填充，开箱即用），
+#   - 构建阶段安装最新 DSH（@next）到 /usr/local/opt/dsh/，并编译原生模块 node-pty；
+#   - 运行阶段预装 DSH 到 /usr/local/opt/dsh/（首次挂载空卷时 Docker 自动填充，开箱即用），
 #     通过 CMD 启动管理服务（页面安装/切换 DSH 版本、配置 npm 源、托管进程并反向代理）。
 #
 # 关键点：@deepseek-ai/dsh 依赖原生模块 node-pty（终端）。npm 包里自带的 Linux 预编译
 # 产物链接 glibc，Alpine(musl) 不可用，且 npm 11 默认跳过依赖安装脚本；因此构建阶段需
 # 放行 node-pty 安装脚本并强制从源码编译（node-gyp，需要 python3 + make + g++），再把
-# /opt/dsh 复制进运行镜像；运行镜像按 admin 依赖清单保留 python3/build-base/linux-headers，
+# /usr/local/opt/dsh/ 复制进运行镜像；运行镜像按 admin 依赖清单保留 python3/build-base/linux-headers，
 # 供管理台切换 DSH 版本时在容器内继续从源码编译原生模块。
 
 # ── 阶段 1：安装 DSH 并编译原生模块 ────────────────────────────────
@@ -26,8 +26,8 @@ COPY ./repositories /etc/apk/repositories
 # （node-pty 自带的 Linux 预编译产物链接 glibc，musl 环境不可用）
 RUN printf 'allow-scripts=node-pty\n' > /root/.npmrc \
     && apk add --no-cache python3 make g++ \
-    && npm_config_build_from_source=true npm install -g --prefix /opt/dsh --no-audit --no-fund @deepseek-ai/dsh@next \
-    && mkdir -p /opt/dsh
+    && npm_config_build_from_source=true npm install -g --prefix /usr/local/opt/dsh/ --no-audit --no-fund @deepseek-ai/dsh@next \
+    && mkdir -p /usr/local/opt/dsh/
 
 # ── 阶段 2：运行镜像（仅 admin 变体）───────────────────────────────
 FROM node:26.15-alpine3.25
@@ -72,11 +72,11 @@ RUN PACKAGES="$(awk -F'|' -v p="$DEV_TOOLS" '$1==p {print $2}' /app/.build-varia
       curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/local/bin sh; \
     fi
 
-# 预装的最新 DSH 复制到管理服务安装目录 /opt/dsh
-COPY --from=dsh-builder /opt/dsh/ /opt/dsh/
+# 预装的最新 DSH 复制到管理服务安装目录 /usr/local/opt/dsh/
+COPY --from=dsh-builder /usr/local/opt/dsh/ /usr/local/opt/dsh/
 
 # 将预装 DSH 的实际版本写入 /tmp/app_version.env
-RUN node -p "'APP_VERSION=' + require('/opt/dsh/lib/node_modules/@deepseek-ai/dsh/package.json').version" > /tmp/app_version.env
+RUN node -p "'APP_VERSION=' + require('/usr/local/opt/dsh/lib/node_modules/@deepseek-ai/dsh/package.json').version" > /tmp/app_version.env
 
 # 代理代码及其依赖（http-proxy）
 COPY proxy/ /app/proxy/
