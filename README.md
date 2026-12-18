@@ -6,7 +6,7 @@ DeepSeek Harness（DSH）管理版 Docker 镜像，仅支持 `admin` 变体：
 registry.lanaqi.com/containers/dsh-admin:latest
 ```
 
-镜像基于 `node:26.15-alpine3.25` 构建，预装最新 DSH（`@deepseek-ai/dsh@next`）到 `/opt/dsh`，通过 `CMD ["node", "/app/manager/index.js"]` 启动管理服务，提供 DSH 版本安装/切换、npm 源配置、进程托管与反向代理。
+镜像基于 `node:26.15-alpine3.25` 构建，预装最新 DSH（`@deepseek-ai/dsh@next`）到 `/usr/local/opt/dsh`，通过 `CMD ["node", "/app/manager/index.js"]` 启动管理服务，提供 DSH 版本安装/切换、npm 源配置、进程托管与反向代理。
 
 ## 构建内容
 
@@ -15,12 +15,12 @@ registry.lanaqi.com/containers/dsh-admin:latest
 - **阶段 1（dsh-builder）**：
   - `apk add --no-cache python3 make g++`；
   - 写入 `/root/.npmrc`：`allow-scripts=node-pty`；
-  - 以 `npm_config_build_from_source=true` 执行 `npm install -g --prefix /opt/dsh --no-audit --no-fund @deepseek-ai/dsh@next`，在 Alpine（musl）下从源码编译 `node-pty`。
+  - 以 `npm_config_build_from_source=true` 执行 `npm install -g --prefix /usr/local/opt/dsh --no-audit --no-fund @deepseek-ai/dsh@next`，在 Alpine（musl）下从源码编译 `node-pty`。
 - **阶段 2（运行镜像）**：
   - 环境变量：`LANG=C.UTF-8`、`LC_ALL=C.UTF-8`、`CHROME_BIN=/usr/bin/chromium`、`FIREFOX_BIN=/usr/bin/firefox`、`PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium`；
   - 构建参数 `DEV_TOOLS=admin`（仅支持 `admin`，传入其他值会构建失败）；
   - 从 `/app/.build-variants` 读取 `admin` 行：第二列执行 `apk add`，第三列执行 `npm install -g`（`pnpm`），第四列为 `1` 时安装 `uv`；
-  - 从构建阶段复制 `/opt/dsh`；
+  - 从构建阶段复制 `/usr/local/opt/dsh`；
   - 将预装 DSH 的实际版本写入 `/tmp/app_version.env`（`APP_VERSION=<版本>`）；
   - 复制 `proxy/` 与 `manager/`，并分别执行 `npm install --omit=dev --no-audit --no-fund`；
   - 通过 `CMD ["node", "/app/manager/index.js"]` 启动管理服务，暴露端口 `3080`。
@@ -79,7 +79,7 @@ docker run -d \
   --name dsh-admin \
   -p 3080:3080 \
   -v dsh-data:/root/.dsh \
-  -v dsh-install:/opt/dsh \
+  -v dsh-install:/usr/local/opt/dsh \
   --restart unless-stopped \
   registry.lanaqi.com/containers/dsh-admin:latest
 
@@ -107,7 +107,7 @@ docker rm dsh-admin
 | `DSH_PORT` | DSH 在容器内监听的端口（绑定 `127.0.0.1`） | `3079` |
 | `PROXY_PORT` | 管理服务/代理对外监听端口 | `3080` |
 | `NPM_CONFIG_REGISTRY` | 管理页「npm 源」默认值（页面已配置时以页面为准） | `https://registry.npmmirror.com` |
-| `DSH_INSTALL_DIR` | DSH 安装目录（页面安装的 DSH 与 `manager/state.json` 保存在此） | `/opt/dsh` |
+| `DSH_INSTALL_DIR` | DSH 安装目录（页面安装的 DSH 与 `manager/state.json` 保存在此） | `/usr/local/opt/dsh` |
 | `PROXY_USERNAME` | Basic Auth 用户名（与 `PROXY_PASSWORD` 同时设置才启用） | 空（不启用） |
 | `PROXY_PASSWORD` | Basic Auth 密码（与 `PROXY_USERNAME` 同时设置才启用） | 空（不启用） |
 
@@ -130,7 +130,7 @@ docker run -d \
   --name dsh-admin \
   -p 3080:3080 \
   -v dsh-data:/root/.dsh \
-  -v dsh-install:/opt/dsh \
+  -v dsh-install:/usr/local/opt/dsh \
   -e DSH_PORT=3082 \
   -e PROXY_USERNAME=yourname \
   -e PROXY_PASSWORD=yourpass \
@@ -145,9 +145,9 @@ Basic Auth 对 HTTP 与 WebSocket 均生效；未通过认证返回 `401` + `WWW
 | 命名卷 | 容器内路径 | 内容 |
 |---|---|---|
 | `dsh-data` | `/root/.dsh` | DSH 自身配置与会话数据 |
-| `dsh-install` | `/opt/dsh` | DSH 安装文件（含预装的 `@next` 版本）与管理服务状态文件 `manager/state.json` |
+| `dsh-install` | `/usr/local/opt/dsh` | DSH 安装文件（含预装的 `@next` 版本）与管理服务状态文件 `manager/state.json` |
 
-首次挂载空卷时，Docker 会把镜像内 `/opt/dsh` 的预装内容自动填充到卷中；之后在管理页升级/切换的版本与配置会保留在卷中，容器重建不丢失。彻底清理需先停容器再执行 `docker volume rm dsh-data dsh-install`。
+首次挂载空卷时，Docker 会把镜像内 `/usr/local/opt/dsh` 的预装内容自动填充到卷中；之后在管理页升级/切换的版本与配置会保留在卷中，容器重建不丢失。彻底清理需先停容器再执行 `docker volume rm dsh-data dsh-install`。
 
 ## 说明
 

@@ -132,7 +132,7 @@ function ensureToken() {
 const VERSION_PATHS = [
   process.env.DSH_VERSION,
   '/usr/local/lib/node_modules/@deepseek-ai/dsh/package.json',
-  '/opt/dsh/lib/node_modules/@deepseek-ai/dsh/package.json',
+  '/usr/local/opt/dsh/lib/node_modules/@deepseek-ai/dsh/package.json',
 ];
 function detectDshVersion() {
   for (const p of VERSION_PATHS) {

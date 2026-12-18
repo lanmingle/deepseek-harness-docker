@@ -8,7 +8,7 @@
 //   4. 未安装或 DSH 未运行时，访问 / 自动跳转到管理员页。
 //
 // 数据持久化约定：
-//   - DSH 安装到 INSTALL_DIR（建议挂载命名卷，如 dsh-install:/opt/dsh），已装版本与状态文件都在卷上，
+//   - DSH 安装到 INSTALL_DIR（建议挂载命名卷，如 dsh-install:/usr/local/opt/dsh），已装版本与状态文件都在卷上，
 //     容器重建后无需重装，管理服务启动时自动识别并拉起 DSH；
 //   - DSH 自身配置/会话仍在 ~/.dsh（建议挂载 dsh-data:/root/.dsh）。
 const http = require('http');
@@ -26,8 +26,8 @@ const LISTEN_PORT = Number(process.env.PROXY_PORT) || 3080;
 const TARGET_ORIGIN = `http://127.0.0.1:${DSH_PORT}`;
 const DSH_WEB_LOG = process.env.DSH_WEB_LOG || '/app/.dsh-web.log'; // DSH 运行日志落盘，供 launch-token 打捞
 
-// DSH 安装目录（应挂载持久卷 dsh-install:/opt/dsh）
-const INSTALL_DIR = process.env.DSH_INSTALL_DIR || '/opt/dsh';
+// DSH 安装目录（应挂载持久卷 dsh-install:/usr/local/opt/dsh）
+const INSTALL_DIR = process.env.DSH_INSTALL_DIR || '/usr/local/opt/dsh';
 const DSH_BIN = path.join(INSTALL_DIR, 'bin', 'dsh');
 const DSH_PKG_JSON = path.join(INSTALL_DIR, 'lib', 'node_modules', '@deepseek-ai', 'dsh', 'package.json');
 const MANAGER_DIR = path.join(INSTALL_DIR, 'manager');
