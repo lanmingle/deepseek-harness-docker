@@ -8,10 +8,10 @@
 #
 # 本仓库只保留 admin 变体（基础镜像 node:26.15-alpine3.25，Alpine 3.25 / musl）：
 #   - 默认预装最新 DSH（@next，随镜像打包，开箱即用），管理台仍可自选版本安装/切换、配置 npm 源；
-#   - 完整开发工具链：C/C++/Clang/Rust(cargo)/Go/Java(JDK/Maven/Gradle)/Python/Node/Docker 等；
+#   - 完整开发工具链：C/C++/Clang/Rust(cargo)/Go/Java(JDK/Maven/Gradle)/Python/Node/Docker/kubectl 等；
 #   - GitLab CLI (glab)、GitHub CLI (gh)、现代 CLI 与网络调试工具；
 #   - 中文字体（Noto CJK / 文泉驿等）与 fontconfig；
-#   - GUI/浏览器测试：Xvfb、Chromium+chromedriver、Firefox+geckodriver、GTK/Qt/Mesa 运行库；
+#   - 浏览器支持：Xvfb、Chromium+chromedriver、Mesa 运行库、ffmpeg；
 #   - 必须保留 python3 / build-base / linux-headers（管理台运行时安装其他版本 DSH 需在 musl 下
 #     从源码编译原生模块 node-pty）；
 #   - 镜像通过 CMD 启动 manager 管理服务。
@@ -20,4 +20,4 @@
 #   rustc → rust、golang → go、openjdk-25-jdk → openjdk25-jdk、procps → procps-ng、
 #   openssh-client → openssh-client-default；
 #   python3-venv 无需额外包（Alpine 的 python3 自带 venv/ensurepip，python3 -m venv 可用）。
-admin|docker-cli docker-cli-compose docker-cli-buildx openssh-client-default rust cargo openjdk25-jdk maven gradle go python3 py3-pip py3-pytest python3-dev linux-headers build-base clang23 lld23 cmake samurai pkgconf autoconf automake libtool bison flex gettext patch gdb strace lsof git git-lfs glab github-cli curl wget nano jq vim neovim shellcheck ruff yq-go ripgrep fd fzf bat httpie aria2 procps-ng htop tmux tree less file coreutils findutils grep sed gawk diffutils rsync xz bzip2 zstd 7zip unzip zip ca-certificates openssl bash bash-completion tzdata iproute2 bind-tools iputils netcat-openbsd socat tcpdump iperf3 nmap xvfb xauth xvfb-run dbus dbus-x11 xterm chromium chromium-chromedriver firefox geckodriver gtk+3.0 qt6-qtbase qt6-qtbase-x11 mesa-gbm mesa-dri-gallium mesa-egl mesa-gl mesa-gles nss alsa-lib cups-libs libxkbcommon xkeyboard-config fontconfig font-noto-cjk font-noto-emoji font-dejavu font-liberation font-wqy-zenhei|pnpm|1
+admin|docker-cli docker-cli-compose docker-cli-buildx kubectl kubectl-bash-completion openssh-client-default rust cargo openjdk25-jdk maven gradle go python3 py3-pip py3-pytest python3-dev linux-headers build-base clang23 lld23 cmake samurai pkgconf autoconf automake libtool bison flex gettext patch gdb strace lsof git git-lfs glab github-cli curl wget nano jq vim neovim shellcheck ruff yq-go ripgrep fd fzf bat httpie aria2 ffmpeg procps-ng htop tmux tree less file coreutils findutils grep sed gawk diffutils rsync xz bzip2 zstd 7zip unzip zip ca-certificates openssl bash bash-completion tzdata iproute2 bind-tools iputils netcat-openbsd socat tcpdump iperf3 nmap xvfb xauth xvfb-run chromium chromium-chromedriver mesa-gbm mesa-dri-gallium mesa-egl mesa-gl mesa-gles nss alsa-lib cups-libs libxkbcommon xkeyboard-config fontconfig font-noto-cjk font-noto-emoji font-dejavu font-liberation font-wqy-zenhei|pnpm @jackwener/opencli|1

@@ -17,7 +17,7 @@ registry.lanaqi.com/containers/dsh-admin:latest
   - 写入 `/root/.npmrc`：`allow-scripts=node-pty`；
   - 以 `npm_config_build_from_source=true` 执行 `npm install -g --prefix /usr/local/opt/dsh --no-audit --no-fund @deepseek-ai/dsh@next`，在 Alpine（musl）下从源码编译 `node-pty`。
 - **阶段 2（运行镜像）**：
-  - 环境变量：`LANG=C.UTF-8`、`LC_ALL=C.UTF-8`、`CHROME_BIN=/usr/bin/chromium`、`FIREFOX_BIN=/usr/bin/firefox`、`PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium`；
+  - 环境变量：`LANG=C.UTF-8`、`LC_ALL=C.UTF-8`、`CHROME_BIN=/usr/bin/chromium`、`EGO_LINUX_CHROME=/usr/bin/chromium`、`PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium`；
   - 构建参数 `DEV_TOOLS=admin`（仅支持 `admin`，传入其他值会构建失败）；
   - 从 `/app/.build-variants` 读取 `admin` 行：第二列执行 `apk add`，第三列执行 `npm install -g`（`pnpm`），第四列为 `1` 时安装 `uv`；
   - 从构建阶段复制 `/usr/local/opt/dsh`；
@@ -40,12 +40,12 @@ registry.lanaqi.com/containers/dsh-admin:latest
 
 完整包清单见 `.build-variants` 的 `admin` 行，主要包括：
 
-- **运行时与包管理**：Node.js 26、npm、`pnpm`、`uv`、DSH `@next`、`python3`、`py3-pip`、`py3-pytest`。
+- **运行时与包管理**：Node.js 26、npm、`pnpm`、`@jackwener/opencli`、`uv`、DSH `@next`、`python3`、`py3-pip`、`py3-pytest`。
 - **语言与构建**：`rust`、`cargo`、`go`、`openjdk25-jdk`、`maven`、`gradle`、`build-base`、`clang23`、`lld23`、`cmake`、`samurai`、`pkgconf`、`autoconf`、`automake`、`libtool`、`bison`、`flex`、`gettext`、`patch`、`python3-dev`、`linux-headers`。
-- **CLI 与运维**：`git`、`git-lfs`、`glab`、`github-cli`、`docker-cli`、`docker-cli-compose`、`docker-cli-buildx`、`openssh-client-default`、`curl`、`wget`、`nano`、`jq`、`yq-go`、`vim`、`neovim`、`less`、`file`、`shellcheck`、`ruff`、`ripgrep`、`fd`、`fzf`、`bat`、`httpie`、`aria2`、`rsync`、`xz`、`bzip2`、`zstd`、`7zip`、`unzip`、`zip`、`ca-certificates`、`openssl`、`bash`、`bash-completion`、`tzdata`、`coreutils`、`findutils`、`grep`、`sed`、`gawk`、`diffutils`、`procps-ng`、`htop`、`tmux`、`tree`。
+- **CLI 与运维**：`git`、`git-lfs`、`glab`、`github-cli`、`docker-cli`、`docker-cli-compose`、`docker-cli-buildx`、`kubectl`、`kubectl-bash-completion`、`openssh-client-default`、`curl`、`wget`、`nano`、`jq`、`yq-go`、`vim`、`neovim`、`less`、`file`、`shellcheck`、`ruff`、`ripgrep`、`fd`、`fzf`、`bat`、`httpie`、`aria2`、`ffmpeg`、`rsync`、`xz`、`bzip2`、`zstd`、`7zip`、`unzip`、`zip`、`ca-certificates`、`openssl`、`bash`、`bash-completion`、`tzdata`、`coreutils`、`findutils`、`grep`、`sed`、`gawk`、`diffutils`、`procps-ng`、`htop`、`tmux`、`tree`。
 - **调试与网络**：`gdb`、`strace`、`lsof`、`iproute2`、`bind-tools`、`iputils`、`netcat-openbsd`、`socat`、`tcpdump`、`iperf3`、`nmap`。
 - **中文字体**：`fontconfig`、`font-noto-cjk`、`font-noto-emoji`、`font-dejavu`、`font-liberation`、`font-wqy-zenhei`；可用 `fc-list :lang=zh` 查看。
-- **GUI 与浏览器测试**：`xvfb`、`xauth`、`xvfb-run`、`dbus`、`dbus-x11`、`xterm`、`chromium`（`/usr/bin/chromium`）、`chromium-chromedriver`、`firefox`（`/usr/bin/firefox`）、`geckodriver`、`gtk+3.0`、`qt6-qtbase`、`qt6-qtbase-x11`、`mesa-gbm`、`mesa-dri-gallium`、`mesa-egl`、`mesa-gl`、`mesa-gles`、`nss`、`alsa-lib`、`cups-libs`、`libxkbcommon`、`xkeyboard-config`。
+- **浏览器测试**：`xvfb`、`xauth`、`xvfb-run`、`chromium`（`/usr/bin/chromium`，并创建 `/usr/bin/google-chrome`、`/usr/bin/google-chrome-stable` 软链）、`chromium-chromedriver`、`mesa-gbm`、`mesa-dri-gallium`、`mesa-egl`、`mesa-gl`、`mesa-gles`、`nss`、`alsa-lib`、`cups-libs`、`libxkbcommon`、`xkeyboard-config`。
 
 ## 管理服务
 
@@ -120,7 +120,7 @@ docker rm dsh-admin
 | `NPM_CONFIG_REGISTRY` | `https://registry.npmmirror.com`（可由 `--build-arg NPM_REGISTRY` 覆盖） |
 | `LANG` / `LC_ALL` | `C.UTF-8` |
 | `CHROME_BIN` | `/usr/bin/chromium` |
-| `FIREFOX_BIN` | `/usr/bin/firefox` |
+| `EGO_LINUX_CHROME` | `/usr/bin/chromium` |
 | `PUPPETEER_EXECUTABLE_PATH` | `/usr/bin/chromium` |
 
 示例：启用 Basic Auth 并调整源端口：
@@ -153,4 +153,4 @@ Basic Auth 对 HTTP 与 WebSocket 均生效；未通过认证返回 `401` + `WWW
 
 - `node-pty` 自带的 Linux 预编译产物链接 glibc，Alpine（musl）下不可用；镜像构建时和运行期安装 DSH 时均通过 `allow-scripts=node-pty` 与 `npm_config_build_from_source=true` 从源码编译。运行镜像保留 `python3`、`build-base`、`python3-dev`、`linux-headers` 供编译原生模块。
 - 管理服务反向代理与 `proxy/` 模块（`upstream-token.js`、`compression.js`）配合完成 DSH 的认证跳转、内容改写与 WebSocket 转发。
-- 浏览器测试可使用系统 Chromium/Firefox 及 `chromedriver`/`geckodriver`，需要显示器的 GUI 程序可用 `xvfb-run -a <命令>`；容器内以 root 运行 Chromium 时需加 `--no-sandbox`。
+- 浏览器测试使用系统 Chromium（`/usr/bin/chromium`）及 `chromedriver`，并已创建 `/usr/bin/google-chrome`、`/usr/bin/google-chrome-stable` 软链以兼容 `dsh-browser`、`dsh-browser-cdp` 等插件对系统 Chrome 的探测；需要显示器的 GUI 程序可用 `xvfb-run -a <命令>`；容器内以 root 运行 Chromium 时需加 `--no-sandbox`。

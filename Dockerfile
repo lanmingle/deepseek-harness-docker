@@ -42,7 +42,7 @@ ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
 
 # 浏览器可执行文件路径环境变量
 ENV CHROME_BIN=/usr/bin/chromium
-ENV FIREFOX_BIN=/usr/bin/firefox
+ENV EGO_LINUX_CHROME=/usr/bin/chromium
 ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 
 WORKDIR /app
@@ -71,6 +71,10 @@ RUN PACKAGES="$(awk -F'|' -v p="$DEV_TOOLS" '$1==p {print $2}' /app/.build-varia
     if [ "$UV_FLAG" = "1" ]; then \
       curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/local/bin sh; \
     fi
+
+# 将 Chromium 暴露为系统 Chrome 路径，兼容 dsh-browser 等插件对 google-chrome 的探测
+RUN ln -sf /usr/bin/chromium /usr/bin/google-chrome \
+    && ln -sf /usr/bin/chromium /usr/bin/google-chrome-stable
 
 # 预装的最新 DSH 复制到管理服务安装目录 /usr/local/opt/dsh/
 COPY --from=dsh-builder /usr/local/opt/dsh/ /usr/local/opt/dsh/
