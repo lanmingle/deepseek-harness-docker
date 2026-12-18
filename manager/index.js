@@ -21,7 +21,6 @@ const { serveIndex, injectIntoHead } = require('../proxy/upstream-token.js');
 const { attachBodyTransform } = require('../proxy/compression.js');
 
 // ── 端口与环境 ────────────────────────────────────────────────
-const DSH_HOST = String(process.env.DSH_HOST) || '';
 const DSH_PORT = Number(process.env.DSH_PORT) || 3079;
 const LISTEN_PORT = Number(process.env.PROXY_PORT) || 3080;
 const TARGET_ORIGIN = `http://127.0.0.1:${DSH_PORT}`;
@@ -103,8 +102,8 @@ function bootDsh() {
       PATH: `${path.join(INSTALL_DIR, 'bin')}:${process.env.PATH || ''}`,
       NPM_CONFIG_REGISTRY: effectiveRegistry(),
     };
-    console.log(`[manager] 启动 DSH: ${DSH_BIN} web --no-open --port ${DSH_PORT} --trusted-host ${DSH_HOST}`);
-    const p = spawn(DSH_BIN, ['web','--no-open','--port', String(DSH_PORT), '--trusted-host', String(DSH_HOST)], { env, stdio: 'pipe' });
+    console.log(`[manager] 启动 DSH: ${DSH_BIN} web --port ${DSH_PORT}`);
+    const p = spawn(DSH_BIN, ['web', '--port', String(DSH_PORT)], { env, stdio: 'pipe' });
     dshProc = p;
     // DSH 运行日志：同一份内容同时写容器输出（可见）与 DSH_WEB_LOG 落盘（供 launch-token 打捞）
     const logStream = fs.createWriteStream(DSH_WEB_LOG, { flags: 'a' });
