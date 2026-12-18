@@ -1,204 +1,156 @@
-# deepseek-harness
+# dsh-admin
 
-[English](README_EN.md) | 中文
+DeepSeek Harness（DSH）管理版 Docker 镜像，仅支持 `admin` 变体：
 
-Docker 化部署 **DeepSeek Harness（DSH）** + **Node 反向代理**：
+```
+registry.lanaqi.com/containers/dsh-admin:latest
+```
 
-1. 容器内安装并启动 DSH（[deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的官方 npm 包 `@deepseek-ai/dsh`），默认监听容器内 `127.0.0.1:3079`（源端口）；
-2. 启动 Node 代理：`0.0.0.0:3080`（代理端口）→ `127.0.0.1:3079`，提供局域网访问 + WebSocket 转发。
+镜像基于 `node:26.15-alpine3.25` 构建，预装最新 DSH（`@deepseek-ai/dsh@next`）到 `/opt/dsh`，通过 `CMD ["node", "/app/manager/index.js"]` 启动管理服务，提供 DSH 版本安装/切换、npm 源配置、进程托管与反向代理。
 
-> 为什么要代理而不是直接暴露 DSH：
-> - DSH 的 `--host 0.0.0.0` 被官方禁止（安全限制），只能监听回环地址；
-> - 局域网 IP 页面属于浏览器非安全上下文，DSH 前端依赖的 `crypto.randomUUID` 不可用，
->   代理通过注入 polyfill 解决（否则实时通道/WS 一直 pending）；
-> - 代理同时提供 **HTTP Basic Auth**，可给局域网访问加认证。
+## 构建内容
+
+- **基础镜像与源**：构建阶段和运行阶段均使用 `node:26.15-alpine3.25`；通过 `COPY ./repositories /etc/apk/repositories` 使用仓库内置的华为云 Alpine 3.25 源（main + community）。
+- **npm 源**：两个阶段均设置 `NPM_CONFIG_REGISTRY`，默认 `https://registry.npmmirror.com`，可通过 `--build-arg NPM_REGISTRY=<源地址>` 覆盖。
+- **阶段 1（dsh-builder）**：
+  - `apk add --no-cache python3 make g++`；
+  - 写入 `/root/.npmrc`：`allow-scripts=node-pty`；
+  - 以 `npm_config_build_from_source=true` 执行 `npm install -g --prefix /opt/dsh --no-audit --no-fund @deepseek-ai/dsh@next`，在 Alpine（musl）下从源码编译 `node-pty`。
+- **阶段 2（运行镜像）**：
+  - 环境变量：`LANG=C.UTF-8`、`LC_ALL=C.UTF-8`、`CHROME_BIN=/usr/bin/chromium`、`FIREFOX_BIN=/usr/bin/firefox`、`PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium`；
+  - 构建参数 `DEV_TOOLS=admin`（仅支持 `admin`，传入其他值会构建失败）；
+  - 从 `/app/.build-variants` 读取 `admin` 行：第二列执行 `apk add`，第三列执行 `npm install -g`（`pnpm`），第四列为 `1` 时安装 `uv`；
+  - 从构建阶段复制 `/opt/dsh`；
+  - 将预装 DSH 的实际版本写入 `/tmp/app_version.env`（`APP_VERSION=<版本>`）；
+  - 复制 `proxy/` 与 `manager/`，并分别执行 `npm install --omit=dev --no-audit --no-fund`；
+  - 通过 `CMD ["node", "/app/manager/index.js"]` 启动管理服务，暴露端口 `3080`。
 
 ## 目录结构
 
 ```
-deepseek-harness/
-├── Dockerfile            # node:24-slim + 安装 DSH + 代理（支持 DEV_TOOLS 构建参数；admin 变体预装最新 DSH）
-├── entrypoint.sh         # 先启动 DSH，等待就绪，再启动代理（检测到 admin 变体标记则改走管理服务）
-├── proxy/
-│   ├── index.js          # 代理（转发 + polyfill 注入 + Origin 对齐 + Basic Auth）
-│   └── package.json
-├── manager/              # admin 变体专用：页面安装/切换 DSH 版本、配置 npm 源、托管 DSH 进程
-│   ├── index.js
-│   ├── admin.html
-│   └── package.json
-└── README.md / README_EN.md
+.
+├── Dockerfile            # node:26.15-alpine3.25 多阶段构建（仅 admin 变体）
+├── .build-variants       # admin 变体依赖清单（Alpine 包、npm 全局包、uv 标记）
+├── repositories          # Alpine 3.25 源配置（华为云镜像）
+├── proxy/                # HTTP/WS 反向代理、压缩改写、launch-token 模块
+└── manager/              # 管理服务：管理页面、版本安装/切换、npm 源配置、DSH 进程托管
 ```
 
-## 使用
+## 预装内容
+
+完整包清单见 `.build-variants` 的 `admin` 行，主要包括：
+
+- **运行时与包管理**：Node.js 26、npm、`pnpm`、`uv`、DSH `@next`、`python3`、`py3-pip`、`py3-pytest`。
+- **语言与构建**：`rust`、`cargo`、`go`、`openjdk25-jdk`、`maven`、`gradle`、`build-base`、`clang23`、`lld23`、`cmake`、`samurai`、`pkgconf`、`autoconf`、`automake`、`libtool`、`bison`、`flex`、`gettext`、`patch`、`python3-dev`、`linux-headers`。
+- **CLI 与运维**：`git`、`git-lfs`、`glab`、`github-cli`、`docker-cli`、`docker-cli-compose`、`docker-cli-buildx`、`openssh-client-default`、`curl`、`wget`、`nano`、`jq`、`yq-go`、`vim`、`neovim`、`less`、`file`、`shellcheck`、`ruff`、`ripgrep`、`fd`、`fzf`、`bat`、`httpie`、`aria2`、`rsync`、`xz`、`bzip2`、`zstd`、`7zip`、`unzip`、`zip`、`ca-certificates`、`openssl`、`bash`、`bash-completion`、`tzdata`、`coreutils`、`findutils`、`grep`、`sed`、`gawk`、`diffutils`、`procps-ng`、`htop`、`tmux`、`tree`。
+- **调试与网络**：`gdb`、`strace`、`lsof`、`iproute2`、`bind-tools`、`iputils`、`netcat-openbsd`、`socat`、`tcpdump`、`iperf3`、`nmap`。
+- **中文字体**：`fontconfig`、`font-noto-cjk`、`font-noto-emoji`、`font-dejavu`、`font-liberation`、`font-wqy-zenhei`；可用 `fc-list :lang=zh` 查看。
+- **GUI 与浏览器测试**：`xvfb`、`xauth`、`xvfb-run`、`dbus`、`dbus-x11`、`xterm`、`chromium`（`/usr/bin/chromium`）、`chromium-chromedriver`、`firefox`（`/usr/bin/firefox`）、`geckodriver`、`gtk+3.0`、`qt6-qtbase`、`qt6-qtbase-x11`、`mesa-gbm`、`mesa-dri-gallium`、`mesa-egl`、`mesa-gl`、`mesa-gles`、`nss`、`alsa-lib`、`cups-libs`、`libxkbcommon`、`xkeyboard-config`。
+
+## 管理服务
+
+- 预装最新 DSH（`@next`），容器启动后自动拉起 DSH。
+- 管理台：`/__admin/`，可查看 `@deepseek-ai/dsh` 版本与 dist-tag，并在页面安装/切换版本（SSE 输出进度日志）、配置 npm 源、一键重启 DSH。
+- npm 源优先级：**页面配置 > 环境变量 `NPM_CONFIG_REGISTRY` > 默认值 `https://registry.npmmirror.com`**。
+- 运行期安装其他版本 DSH 时携带 `--allow-scripts=node-pty` 与 `npm_config_build_from_source=true`，在容器内从源码编译 `node-pty`。
+- 反向代理：DSH 监听容器内 `127.0.0.1:3079`，管理服务对外监听 `0.0.0.0:3080`，转发 HTTP/WebSocket，并处理 `crypto.randomUUID` polyfill、`isLoopbackHostname` 改写、`Origin` 对齐、压缩响应改写与可选 HTTP Basic Auth。
+
+## 构建
 
 ```bash
-# 进入项目目录
-cd deepseek-harness
+cd deepseek-harness-docker
 
-# 构建镜像（默认精简运行镜像，不带开发工具）
-docker build -t smanx/deepseek-harness .
-
-# 启动（默认：代理对外端口 3080，数据持久化到命名卷 dsh-data）
-docker run -d \
-  --name dsh-harness \
-  -p 3080:3080 \
-  -v dsh-data:/root/.dsh \
-  --restart unless-stopped \
-  smanx/deepseek-harness
-
-# 查看日志
-docker logs -f dsh-harness
-
-# 停止 / 删除（卷中的数据保留）
-docker stop dsh-harness
-docker rm dsh-harness
+docker build -t registry.lanaqi.com/containers/dsh-admin:latest .
 ```
 
-构建会通过 npm 安装 DSH（约 250MB 依赖），首次构建较慢属正常。
-Linux 下 node-pty 没有预编译产物，会从源码编译（Dockerfile 已用多阶段构建装好 python3/make/g++，
-编译完成后运行镜像不保留编译工具）。
+构建参数：
 
-## 各 tag 的区别
+| 参数 | 默认值 | 说明 |
+|---|---|---|
+| `NPM_REGISTRY` | `https://registry.npmmirror.com` | 构建阶段与运行镜像内的 npm 源 |
+| `DEV_TOOLS` | `admin` | 仅支持 `admin`，其他值会构建失败 |
 
-默认运行镜像为精简版，不保留编译工具，适合生产部署。若需要在容器内开发/调试，
-构建时用 `--build-arg DEV_TOOLS=<tag前缀>` 启用开发工具；各前缀安装哪些工具
-在项目根目录的 `.build-variants` 文件中定义（每行 `<tag前缀>|<apt 工具列表>|<npm 全局包列表>`，
-第二列走 apt-get install，第三列走 npm install -g，可留空），
-直接编辑该文件即可动态增删工具，无需改动 Dockerfile。
-每个 tag 同时提供对应的**版本号 tag**（版本号与构建时实际安装的 `@deepseek-ai/dsh` 版本一致，当前 `<版本>`）：
+构建阶段会从 npm 安装 `@deepseek-ai/dsh@next` 并从源码编译 `node-pty`，首次构建耗时较长属正常现象。
 
-| tag（最新） | 版本 tag | 定位 | 包含工具 |
-|---|---|---|---|
-| `smanx/deepseek-harness:latest` | `smanx/deepseek-harness:<版本>` | 原版精简镜像，适合生产部署 | 无开发工具 |
-| `smanx/deepseek-harness:devtools-min-latest` | `smanx/deepseek-harness:devtools-min-<版本>` | 精简工具版，常用调试工具 | git、curl、wget、nano、jq、procps、ca-certificates、unzip；npm 全局包：pnpm；uv |
-| `smanx/deepseek-harness:devtools-latest` | `smanx/deepseek-harness:devtools-<版本>` | 完整工具版，可在容器内开发/编译 | 精简版全部 + vim、openssh-client、zip、htop、tmux、tree、openssl、python3、build-essential(make+g++)、bash-completion；npm 全局包：pnpm；uv |
-| `smanx/deepseek-harness:test-latest` | `smanx/deepseek-harness:test-<版本>` | 测试 tag：完整工具 + 自动安装 DSH 插件 | 同完整工具版（含 pnpm、uv）；DSH 安装后额外执行 `dsh plugin --profile web add github:smanx/dsh-conversation-indicator#main` |
-| `smanx/deepseek-harness:admin-latest` | `smanx/deepseek-harness:admin-<版本>` | 管理版：**预装最新 DSH**，开箱即用，管理台可自选版本安装/切换 | 同完整工具版（含 pnpm、uv）+ 管理服务；保留 python3/build-essential 供运行时编译 node-pty |
-
-```bash
-# 精简工具版（DEV_TOOLS=前缀与 .build-variants 第一列一致）
-docker build -t smanx/deepseek-harness:devtools-min-<版本> --build-arg DEV_TOOLS=devtools-min .
-
-# 完整工具版
-docker build -t smanx/deepseek-harness:devtools-<版本> --build-arg DEV_TOOLS=devtools .
-```
-
-> GitHub Actions（`docker-build/.github/workflows/projects.yml`）按各项目目录下的 `.build-variants`
-> 清单自动打包并推送全部 tag（Docker Hub 与 GHCR 各一组）。
-
-> 完整工具版含 `python3` + `build-essential`，可在容器内直接编译原生模块（如 node-pty），
-> 相当于把多阶段构建里 `dsh-builder` 阶段的编译工具也带进了运行镜像。
-> 版本号随 `@deepseek-ai/dsh` 实际版本更新，例如升级到 `0.2.0` 后 tag 应改为
-> `devtools-0.2.0` / `devtools-min-0.2.0`。
-
-> 工具版（devtools / devtools-min / test）内置 **pnpm**（npm 全局安装），
-> DSH 的 `dsh plugin` 命令依赖 pnpm 管理插件，社区插件市场 [dsh-market](https://github.com/dsh-market/dsh-market)
-> （`dsh plugin --profile web add dshmarket`）也需要它；精简版 `latest` 不内置，首次使用插件时
-> dsh-market 会检测缺失并提供一键自动安装。
->
-> 工具版还内置 **uv**（Python 包管理器，静态二进制，不依赖系统 Python）。
-> 不少社区 MCP server 以 `uvx` / `uv run` 方式启动（DSH 的 MCP 客户端配置中常见
-> `"command": "uvx"`），缺少 uv 时这类 MCP 无法运行；uv 会在首次使用时按需下载 Python 解释器。
-
-### admin 变体（管理版，预装最新 DSH）
-
-`admin` 变体**随镜像预装最新 DSH（@next）**，容器启动后管理服务自动识别并拉起 DSH，直接访问 `/` 即可进入 DSH 界面；
-访问 `/__admin/` 进入管理台，你可以在页面上：
-
-- 查看 npm 包 `@deepseek-ai/dsh` 的可用版本（`latest`/`next` 等 dist-tag + 全部版本列表），
-  选择并**安装 / 切换** DSH 版本，安装进度实时显示；
-- 手动配置 **npm 源（NPM_CONFIG_REGISTRY）**：输入框会**自动回显默认值**（环境变量
-  `NPM_CONFIG_REGISTRY` 或官方源 `https://registry.npmjs.org/`）与**上次配置的值**，
-  并显示当前生效值，可一键「使用默认值」或清空恢复默认；
-  优先级：**页面配置 > 环境变量 `NPM_CONFIG_REGISTRY` > 默认值**；
-- 一键**重启** DSH；安装完成后 DSH 自动启动，页面右下角悬浮「⚙ 管理」按钮可随时回到管理台调整版本。
-
-启动命令（需要两个命名卷：`dsh-data` 保存 DSH 配置/会话、`dsh-install` 保存 DSH 安装文件与配置状态，
-容器重建后升级/源配置依然有效）：
+## 运行
 
 ```bash
 docker run -d \
-  --name dsh-harness \
+  --name dsh-admin \
   -p 3080:3080 \
   -v dsh-data:/root/.dsh \
   -v dsh-install:/opt/dsh \
   --restart unless-stopped \
-  smanx/deepseek-harness:admin-latest
-```
+  registry.lanaqi.com/containers/dsh-admin:latest
 
-> admin 变体保留了 `python3` + `build-essential`：node-pty 在 Linux 上没有预编译产物，
-> 在管理台安装其他版本 DSH 时需要容器内从源码编译原生模块，因此该镜像比精简版略大。
-> admin 变体预装最新 DSH，版本号 tag 即为 DSH 版本（如 `admin-0.1.1`）。
+# 查看日志
+docker logs -f dsh-admin
 
-## 端口配置
-
-源端口（DSH）和代理端口（对外）都可通过环境变量配置，默认值：
-
-| 环境变量 | 含义 | 默认值 |
-|---|---|---|
-| `DSH_PORT` | 源端口：DSH 监听（容器内 `127.0.0.1`） | `3079` |
-| `PROXY_PORT` | 代理端口：代理对外监听（局域网入口） | `3080` |
-
-> 两者必须不同（同一端口只能被一个进程监听）。
-
-admin 变体另有以下环境变量：
-
-| 环境变量 | 含义 | 默认值 |
-|---|---|---|
-| `NPM_CONFIG_REGISTRY` | admin 管理页「npm 源」的默认值（页面未配置时使用；优先级低于页面配置） | `https://registry.npmjs.org/` |
-| `DSH_INSTALL_DIR` | admin 变体中 DSH 的安装目录（页面安装的 DSH 及状态文件都在这，建议挂载命名卷） | `/opt/dsh` |
-
-例如改为「DSH 内部 3082、代理对外 3080」：
-
-```bash
-docker run -d \
-  --name dsh-harness \
-  -p 3080:3080 \
-  -v dsh-data:/root/.dsh \
-  -e DSH_PORT=3082 \
-  --restart unless-stopped \
-  smanx/deepseek-harness
+# 停止 / 删除（命名卷中的数据保留）
+docker stop dsh-admin
+docker rm dsh-admin
 ```
 
 ## 访问
 
-- 本机：`http://127.0.0.1:3080/`
-- 局域网：`http://<服务器局域网IP>:3080/`（如 `http://192.168.1.100:3080/`）
-- WebSocket 实时通道由代理自动转发（`/api/events.mux`、`/api/events.host`）
+- 管理台：`http://127.0.0.1:3080/__admin/`
+- DSH 界面（就绪后）：`http://127.0.0.1:3080/`
+- 局域网访问：`http://<服务器局域网IP>:3080/`
+- WebSocket 实时通道由管理服务转发（`/api/events.mux`、`/api/events.host`）。
 
-## Basic Auth（可选）
+## 环境变量
 
-在启动前设置环境变量，两个都设置才启用认证：
+运行时可通过 `docker run -e` 设置：
+
+| 环境变量 | 含义 | 默认值 |
+|---|---|---|
+| `DSH_PORT` | DSH 在容器内监听的端口（绑定 `127.0.0.1`） | `3079` |
+| `PROXY_PORT` | 管理服务/代理对外监听端口 | `3080` |
+| `NPM_CONFIG_REGISTRY` | 管理页「npm 源」默认值（页面已配置时以页面为准） | `https://registry.npmmirror.com` |
+| `DSH_INSTALL_DIR` | DSH 安装目录（页面安装的 DSH 与 `manager/state.json` 保存在此） | `/opt/dsh` |
+| `PROXY_USERNAME` | Basic Auth 用户名（与 `PROXY_PASSWORD` 同时设置才启用） | 空（不启用） |
+| `PROXY_PASSWORD` | Basic Auth 密码（与 `PROXY_USERNAME` 同时设置才启用） | 空（不启用） |
+
+> `DSH_PORT` 与 `PROXY_PORT` 必须不同，同一端口只能被一个进程监听。
+
+镜像内置环境变量（Dockerfile 设置）：
+
+| 环境变量 | 值 |
+|---|---|
+| `NPM_CONFIG_REGISTRY` | `https://registry.npmmirror.com`（可由 `--build-arg NPM_REGISTRY` 覆盖） |
+| `LANG` / `LC_ALL` | `C.UTF-8` |
+| `CHROME_BIN` | `/usr/bin/chromium` |
+| `FIREFOX_BIN` | `/usr/bin/firefox` |
+| `PUPPETEER_EXECUTABLE_PATH` | `/usr/bin/chromium` |
+
+示例：启用 Basic Auth 并调整源端口：
 
 ```bash
 docker run -d \
-  --name dsh-harness \
+  --name dsh-admin \
   -p 3080:3080 \
   -v dsh-data:/root/.dsh \
+  -v dsh-install:/opt/dsh \
+  -e DSH_PORT=3082 \
   -e PROXY_USERNAME=yourname \
   -e PROXY_PASSWORD=yourpass \
   --restart unless-stopped \
-  smanx/deepseek-harness
+  registry.lanaqi.com/containers/dsh-admin:latest
 ```
 
-- 认证对 HTTP 和 WebSocket 都生效；未通过认证返回 `401` + `WWW-Authenticate`，
-  浏览器会弹出认证框；
-- 不设置（或只设置一个）则完全放行，无需认证；
-- 公开静态资源 `/manifest.webmanifest`、`/favicon.svg`、`/favicon.ico` 不参与认证
-  （只含应用名/图标等非敏感数据）。浏览器抓取 `<link rel="manifest">` 时不会携带
-  Basic Auth 凭据，若强制认证，控制台会持续报 `/manifest.webmanifest` 401。
+Basic Auth 对 HTTP 与 WebSocket 均生效；未通过认证返回 `401` + `WWW-Authenticate`。静态资源 `/manifest.webmanifest`、`/favicon.svg`、`/favicon.ico` 不参与认证。
 
 ## 数据持久化
 
-DSH 的会话/配置数据保存在命名卷 `dsh-data`（容器内 `/root/.dsh`）。
-`docker stop/start` 与删除容器后卷仍在，数据不丢；彻底清除需先停容器再 `docker volume rm dsh-data`。
+| 命名卷 | 容器内路径 | 内容 |
+|---|---|---|
+| `dsh-data` | `/root/.dsh` | DSH 自身配置与会话数据 |
+| `dsh-install` | `/opt/dsh` | DSH 安装文件（含预装的 `@next` 版本）与管理服务状态文件 `manager/state.json` |
+
+首次挂载空卷时，Docker 会把镜像内 `/opt/dsh` 的预装内容自动填充到卷中；之后在管理页升级/切换的版本与配置会保留在卷中，容器重建不丢失。彻底清理需先停容器再执行 `docker volume rm dsh-data dsh-install`。
 
 ## 说明
 
-- DSH 官方禁止 `--host 0.0.0.0`，因此容器内 DSH 保持默认回环监听，代理负责对外；
-- 若 `node:24-slim` 下 DSH 因缺少系统库启动失败，可将 Dockerfile 两个阶段的基础镜像都改为 `node:24` 再构建；
-- 代理逻辑与独立版 [dsh-proxy](https://github.com/smanx/dsh-proxy) 一致（polyfill 注入、Origin 对齐、Basic Auth、WS 转发）。
-- DSH 前端用 `connection.isLoopback` 决定设置类功能是否可用（设置里的插件配置卡片、设置文件按钮等），
-  且只把 `localhost`/`127.x.x.x` 等回环主机名算作 loopback。通过主机名/局域网 IP 访问时这些功能会被隐藏
-  （例如「插件配置」页从 3 个卡片变成空列表）。代理在转发 JS 时把
-  `isLoopbackHostname(pageLocation.hostname)` 判定改写为恒真，使局域网访问也能正常使用设置功能。
+- `node-pty` 自带的 Linux 预编译产物链接 glibc，Alpine（musl）下不可用；镜像构建时和运行期安装 DSH 时均通过 `allow-scripts=node-pty` 与 `npm_config_build_from_source=true` 从源码编译。运行镜像保留 `python3`、`build-base`、`python3-dev`、`linux-headers` 供编译原生模块。
+- 管理服务反向代理与 `proxy/` 模块（`upstream-token.js`、`compression.js`）配合完成 DSH 的认证跳转、内容改写与 WebSocket 转发。
+- 浏览器测试可使用系统 Chromium/Firefox 及 `chromedriver`/`geckodriver`，需要显示器的 GUI 程序可用 `xvfb-run -a <命令>`；容器内以 root 运行 Chromium 时需加 `--no-sandbox`。

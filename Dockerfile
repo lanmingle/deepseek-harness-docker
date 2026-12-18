@@ -1,97 +1,95 @@
-# DSH（DeepSeek Harness）需要 Node.js；官方 npm 包 @deepseek-ai/dsh 已验证可在 Node 24 运行
-# （官方以 Node 24.19.0 构建/验证）
+# DSH（DeepSeek Harness）需要 Node.js；官方 npm 包为 @deepseek-ai/dsh
 #
-# 关键点：@deepseek-ai/dsh 依赖的原生模块 node-pty（终端）在 npm 包里只带 macOS/Windows
-# 的预编译产物（prebuilds/ 下仅有 darwin-arm64/darwin-x64/win32-arm64/win32-x64），
-# Linux 上没有任何预编译二进制，安装时必然回退到 node-gyp 从源码编译，需要
-# python3 + make + g++。node:24-slim 不含这些工具，直接 `npm install -g @deepseek-ai/dsh`
-# 会报：
-#   gyp ERR! find Python ... Could not find any Python installation to use
-# 因此采用多阶段构建：先在带编译工具的阶段安装 DSH（顺带编译 node-pty），
-# 再把 /usr/local（Node + DSH + 编译产物）复制进精简运行镜像，运行镜像不保留编译工具。
+# 本仓库只保留 admin 变体构建支持，基础镜像统一为 node:26.15-alpine3.25（Alpine 3.25 / musl）：
+#   - 构建阶段安装最新 DSH（@next）到 /opt/dsh，并编译原生模块 node-pty；
+#   - 运行阶段预装 DSH 到 /opt/dsh（首次挂载空卷时 Docker 自动填充，开箱即用），
+#     通过 CMD 启动管理服务（页面安装/切换 DSH 版本、配置 npm 源、托管进程并反向代理）。
+#
+# 关键点：@deepseek-ai/dsh 依赖原生模块 node-pty（终端）。npm 包里自带的 Linux 预编译
+# 产物链接 glibc，Alpine(musl) 不可用，且 npm 11 默认跳过依赖安装脚本；因此构建阶段需
+# 放行 node-pty 安装脚本并强制从源码编译（node-gyp，需要 python3 + make + g++），再把
+# /opt/dsh 复制进运行镜像；运行镜像按 admin 依赖清单保留 python3/build-base/linux-headers，
+# 供管理台切换 DSH 版本时在容器内继续从源码编译原生模块。
 
 # ── 阶段 1：安装 DSH 并编译原生模块 ────────────────────────────────
-# admin 变体预装最新 DSH（@next）到 /opt/dsh（即管理服务的安装目录，挂载空卷时自动填充、开箱即用）
-FROM node:26.15.0-slim AS dsh-builder
-ARG DEV_TOOLS=none
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 make g++ \
-    && rm -rf /var/lib/apt/lists/* \
-    && if [ "$DEV_TOOLS" = "admin" ]; then \
-         npm install -g --prefix /opt/dsh --no-audit --no-fund @deepseek-ai/dsh@next; \
-       else \
-         npm install -g --no-audit --no-fund @deepseek-ai/dsh@next; \
-       fi \
+FROM node:26.15-alpine3.25 AS dsh-builder
+
+# npm 源（可通过 --build-arg NPM_REGISTRY 覆盖）
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+
+ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY}
+
+# 覆盖 Alpine 源配置（仓库内置华为云镜像）
+COPY ./repositories /etc/apk/repositories
+
+# npm 11 默认跳过依赖安装脚本：仅放行 node-pty，并强制在 Alpine(musl) 下从源码编译
+# （node-pty 自带的 Linux 预编译产物链接 glibc，musl 环境不可用）
+RUN printf 'allow-scripts=node-pty\n' > /root/.npmrc \
+    && apk add --no-cache python3 make g++ \
+    && npm_config_build_from_source=true npm install -g --prefix /opt/dsh --no-audit --no-fund @deepseek-ai/dsh@next \
     && mkdir -p /opt/dsh
 
-# ── 阶段 2：精简运行镜像 ───────────────────────────────────────────
-FROM node:26.15.0-slim
+# ── 阶段 2：运行镜像（仅 admin 变体）───────────────────────────────
+FROM node:26.15-alpine3.25
+
+# npm 源（构建期与运行期均使用；运行期管理服务的 npm 源默认值也读取该变量）
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+
+ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY}
+
+# 运行期统一 UTF-8 环境（中文/字体与 GUI 支持）
+ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
+
+# 浏览器可执行文件路径环境变量
+ENV CHROME_BIN=/usr/bin/chromium
+ENV FIREFOX_BIN=/usr/bin/firefox
+ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+
 WORKDIR /app
 
-# 开发工具变体开关：none（默认，不装）| <tag 前缀>（如 devtools / devtools-min）
-# 构建时通过 --build-arg DEV_TOOLS=<前缀> 启用；各前缀要安装的工具由
-# .build-variants 文件按前缀定义，直接编辑该文件即可增删工具
-ARG DEV_TOOLS=none
+# 仅支持 admin 变体；可用 --build-arg DEV_TOOLS=admin 指定
+ARG DEV_TOOLS=admin
 
-# 复制 Node 运行时 + DSH（含编译好的 node-pty）。两阶段同为 node:24-slim，
-# /usr/local 内容一致，仅多出 npm 全局安装的 @deepseek-ai/dsh
-COPY --from=dsh-builder /usr/local/ /usr/local/
+# 覆盖 Alpine 源配置（仓库内置华为云镜像），供下面安装 admin 依赖
+COPY ./repositories /etc/apk/repositories
 
-# admin 变体：把构建阶段预装的最新 DSH 复制到管理服务安装目录 /opt/dsh
-# （首次挂载空卷时 Docker 自动填充该目录，管理服务启动即识别并自动拉起 DSH）
+# admin 依赖（由 .build-variants 按前缀读取，均为 Alpine 包名）：
+#   第二列 → apk add；第三列 → npm install -g（如 pnpm）；第四列 = 1 → 安装 uv
+COPY .build-variants /app/.build-variants
+
+RUN PACKAGES="$(awk -F'|' -v p="$DEV_TOOLS" '$1==p {print $2}' /app/.build-variants)"; \
+    NPM_PKGS="$(awk -F'|' -v p="$DEV_TOOLS" '$1==p {print $3}' /app/.build-variants)"; \
+    UV_FLAG="$(awk -F'|' -v p="$DEV_TOOLS" '$1==p {print $4}' /app/.build-variants)"; \
+    if [ -z "$PACKAGES" ]; then \
+      echo "错误：不支持的 DEV_TOOLS=$DEV_TOOLS（本仓库仅保留 admin 变体）" >&2; \
+      exit 1; \
+    fi; \
+    apk add --no-cache $PACKAGES; \
+    if [ -n "$NPM_PKGS" ]; then \
+      npm install -g --no-audit --no-fund $NPM_PKGS; \
+    fi; \
+    if [ "$UV_FLAG" = "1" ]; then \
+      curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/local/bin sh; \
+    fi
+
+# 预装的最新 DSH 复制到管理服务安装目录 /opt/dsh
 COPY --from=dsh-builder /opt/dsh/ /opt/dsh/
 
-# 生成版本文件，供 CI（docker-build/.github/workflows/projects.yml）用 docker cp 提取 APP_VERSION 打镜像标签；
-# 若该文件缺失，CI 会回退为日期标签；admin 变体预装在 /opt/dsh，其余变体在 /usr/local
-RUN if [ "$DEV_TOOLS" = "admin" ]; then \
-      node -p "'APP_VERSION=' + require('/opt/dsh/lib/node_modules/@deepseek-ai/dsh/package.json').version" > /tmp/app_version.env; \
-    else \
-      node -p "'APP_VERSION=' + require('/usr/local/lib/node_modules/@deepseek-ai/dsh/package.json').version" > /tmp/app_version.env; \
-    fi
+# 将预装 DSH 的实际版本写入 /tmp/app_version.env
+RUN node -p "'APP_VERSION=' + require('/opt/dsh/lib/node_modules/@deepseek-ai/dsh/package.json').version" > /tmp/app_version.env
 
 # 代理代码及其依赖（http-proxy）
 COPY proxy/ /app/proxy/
+
 RUN cd /app/proxy && npm install --omit=dev --no-audit --no-fund
 
-# 管理服务（admin 变体专用）：页面安装/切换 DSH 版本、配置 npm 源、托管 DSH 进程并反向代理
+# 管理服务：页面安装/切换 DSH 版本、配置 npm 源、托管 DSH 进程并反向代理
 COPY manager/ /app/manager/
+
 RUN cd /app/manager && npm install --omit=dev --no-audit --no-fund
 
-# 启动脚本（默认流程：先启动 DSH，等待就绪后启动代理）
-COPY entrypoint.sh /app/entrypoint.sh
-RUN chmod +x /app/entrypoint.sh
+# CMD 启动管理服务（本仓库仅支持 admin 变体）
+CMD ["node", "/app/manager/index.js"]
 
-# admin 变体标记：镜像内存在 /app/.admin-mode 时 entrypoint.sh 改走管理服务
-# （预装最新 DSH，管理台仍可自选版本安装/切换、配置 npm 源）
-RUN if [ "$DEV_TOOLS" = "admin" ]; then touch /app/.admin-mode; fi
-
-# ── 开发工具（按 DEV_TOOLS 前缀从 .build-variants 读取工具列表安装）──
-# .build-variants 每行：<tag前缀>|<apt 工具列表>|<npm 全局包列表（可空）>|<uv 安装标记（1=装/空=不装）>，DEV_TOOLS 取第一列前缀值
-# 基础镜像（DEV_TOOLS=none）不装任何工具
-COPY .build-variants /app/.build-variants
-RUN if [ -n "$DEV_TOOLS" ] && [ "$DEV_TOOLS" != "none" ]; then \
-      PACKAGES="$(awk -F'|' -v p="$DEV_TOOLS" '$1==p {print $2}' /app/.build-variants)"; \
-      NPM_PKGS="$(awk -F'|' -v p="$DEV_TOOLS" '$1==p {print $3}' /app/.build-variants)"; \
-      UV_FLAG="$(awk -F'|' -v p="$DEV_TOOLS" '$1==p {print $4}' /app/.build-variants)"; \
-      if [ -n "$PACKAGES" ]; then \
-        apt-get update \
-        && apt-get install -y --no-install-recommends $PACKAGES \
-        && rm -rf /var/lib/apt/lists/*; \
-      fi; \
-      if [ -n "$NPM_PKGS" ]; then \
-        npm install -g --no-audit --no-fund $NPM_PKGS; \
-      fi; \
-      if [ "$UV_FLAG" = "1" ]; then \
-        curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/local/bin sh; \
-      fi; \
-    fi
-
-# ── 特殊测试 tag（DEV_TOOLS=test）：DSH 安装完毕后额外安装插件 ────────
-RUN if [ "$DEV_TOOLS" = "test" ]; then \
-      dsh plugin --profile web add github:smanx/dsh-fixed-providers#master; \
-    fi
-
-# 对外端口：代理/管理服务默认均监听 3080（DSH 在容器内监听 127.0.0.1:<DSH_PORT>，不直接暴露）
+# 对外端口：管理服务默认监听 3080（DSH 在容器内监听 127.0.0.1:<DSH_PORT>，不直接暴露）
 EXPOSE 3080
-
-ENTRYPOINT ["/app/entrypoint.sh"]

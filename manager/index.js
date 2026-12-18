@@ -34,10 +34,15 @@ const MANAGER_DIR = path.join(INSTALL_DIR, 'manager');
 const STATE_FILE = path.join(MANAGER_DIR, 'state.json');
 
 // npm 源：默认值（容器启动环境变量 NPM_CONFIG_REGISTRY 可覆盖）+ 管理员页面保存值（优先级最高）
-const DEFAULT_REGISTRY = process.env.NPM_CONFIG_REGISTRY || 'https://registry.npmjs.org/';
+const DEFAULT_REGISTRY = process.env.NPM_CONFIG_REGISTRY || 'https://registry.npmmirror.com';
 
 // Windows 本地调试时 npm 是 npm.cmd；Linux 容器内是 npm
 const NPM_CMD = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+
+// Alpine/musl 下 node-pty 需从源码编译：放行其安装脚本并强制跳过预编译产物
+// （npm 11 默认跳过依赖安装脚本；node-pty 的 Linux 预编译产物为 glibc，musl 不可用）
+const DSH_NPM_EXTRA_ARGS = ['--allow-scripts=node-pty'];
+const DSH_NPM_EXTRA_ENV = { npm_config_build_from_source: 'true' };
 
 // Basic Auth（与旧代理一致：两个都设置才启用）
 const AUTH_USER = process.env.PROXY_USERNAME || '';
@@ -219,10 +224,10 @@ async function installDsh(version, registry) {
   broadcast('start', { version });
   let ok = false;
   try {
-    const args = ['install', '-g', '--prefix', INSTALL_DIR, '--no-audit', '--no-fund', `@deepseek-ai/dsh@${version}`];
+    const args = ['install', '-g', '--prefix', INSTALL_DIR, '--no-audit', '--no-fund', ...DSH_NPM_EXTRA_ARGS, `@deepseek-ai/dsh@${version}`];
     emitLog(`> ${NPM_CMD} ${args.join(' ')}`);
     emitLog(`> npm 源: ${registry}`);
-    await runCmd(NPM_CMD, args, { ...process.env, NPM_CONFIG_REGISTRY: registry }, line => broadcast('log', { line }));
+    await runCmd(NPM_CMD, args, { ...process.env, NPM_CONFIG_REGISTRY: registry, ...DSH_NPM_EXTRA_ENV }, line => broadcast('log', { line }));
     if (!isDshInstalled()) throw new Error('安装完成但未找到 dsh 可执行文件，请确认版本号存在');
     const ver = actualVersion();
     state.installedVersion = ver;
