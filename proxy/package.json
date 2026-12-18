@@ -1,6 +1,6 @@
 {
-  "name": "deepseek-harness",
-  "version": "1.0.0",
+  "name": "dsh-proxy",
+  "version": "0.0.1",
   "private": true,
   "description": "DSH HTTP+WebSocket reverse proxy with Basic Auth and crypto.randomUUID polyfill",
   "main": "index.js",

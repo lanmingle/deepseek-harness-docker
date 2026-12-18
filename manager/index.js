@@ -119,7 +119,7 @@ function bootDsh() {
       console.log(`[manager] DSH 已退出 (code=${code}, sig=${sig})`);
       if (dshProc === p) dshProc = null;
       dshReady = false;
-      try { logStream.end(); } catch {}
+      try { logStream.end(); } catch { }
     });
     waitDshReady().then(ok => {
       dshReady = ok;
@@ -135,7 +135,7 @@ function stopDsh() {
     dshProc = null;
     dshReady = false;
     if (!p) return resolve();
-    const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch {} }, 10000);
+    const timer = setTimeout(() => { try { p.kill('SIGKILL'); } catch { } }, 10000);
     p.once('exit', () => { clearTimeout(timer); resolve(); });
     try { p.kill('SIGTERM'); } catch { resolve(); }
   });
@@ -153,7 +153,7 @@ async function waitDshReady(timeoutMs = 120000) {
     try {
       const res = await fetch(`http://127.0.0.1:${DSH_PORT}/`);
       if (res.status < 500) return true;
-    } catch {}
+    } catch { }
     await sleep(1000);
   }
   return false;
@@ -167,7 +167,7 @@ const sseClients = new Set();
 function broadcast(event, data) {
   const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   for (const res of sseClients) {
-    try { res.write(payload); } catch {}
+    try { res.write(payload); } catch { }
   }
 }
 

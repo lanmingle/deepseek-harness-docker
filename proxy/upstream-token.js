@@ -16,7 +16,7 @@ const HARD_TOKEN_FILE = process.env.DSH_TOKEN_FILE || '';
 
 let PATTERN = null;
 if (process.env.DSH_LAUNCH_TOKEN_PATTERN) {
-  try { PATTERN = new RegExp(process.env.DSH_LAUNCH_TOKEN_PATTERN); } catch {}
+  try { PATTERN = new RegExp(process.env.DSH_LAUNCH_TOKEN_PATTERN); } catch { }
 }
 const DEFAULT_TOKEN_RE = /(?:[?&,]|^)token[=:]\s*["']?([A-Za-z0-9._~-]{16,})/i;
 
@@ -79,7 +79,7 @@ function scanOnce() {
   const token = extractFromText(readTail(LOG_FILE, 512 * 1024));
   if (token) {
     const t = token.trim();
-    try { fs.writeFileSync(TOKEN_FILE_AUTO, t); } catch {}
+    try { fs.writeFileSync(TOKEN_FILE_AUTO, t); } catch { }
     state.token = t;
     state.source = 'auto';
     state.done = true;
@@ -92,7 +92,7 @@ function scanOnce() {
 function readHardToken() {
   if (HARD_TOKEN) return HARD_TOKEN;
   if (HARD_TOKEN_FILE) {
-    try { return fs.readFileSync(HARD_TOKEN_FILE, 'utf8').trim(); } catch {}
+    try { return fs.readFileSync(HARD_TOKEN_FILE, 'utf8').trim(); } catch { }
   }
   return '';
 }
@@ -138,7 +138,7 @@ function detectDshVersion() {
   for (const p of VERSION_PATHS) {
     if (!p) continue;
     if (String(p).includes('package.json')) {
-      try { return JSON.parse(fs.readFileSync(p, 'utf8')).version || null; } catch {}
+      try { return JSON.parse(fs.readFileSync(p, 'utf8')).version || null; } catch { }
     } else {
       return p;
     }
