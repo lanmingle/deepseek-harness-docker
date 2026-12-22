@@ -82,7 +82,7 @@ ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 \
     PIP_INDEX_URL=${PIP_INDEX_URL} UV_INDEX_URL=${PIP_INDEX_URL} \
     NPM_CONFIG_REGISTRY=${NPM_REGISTRY} DEFAULT_DSH_PLUGINS=${DSH_PLUGINS} \
     PNPM_STORE_DIR=/app/pnpm-store \
-    JAVA_HOME=/usr/lib/jvm/default-jvm GOPATH=/data/go \
+    JAVA_HOME=/usr/lib/jvm/default-jvm GOPATH=/go \
     CHROME_BIN=/usr/local/bin/chromium CHROMIUM_PATH=/usr/local/bin/chromium CHROMIUM_BIN=/usr/local/bin/chromium \
     EGO_LINUX_CHROME=/usr/local/bin/chromium PUPPETEER_EXECUTABLE_PATH=/usr/local/bin/chromium \
     PUPPETEER_SKIP_DOWNLOAD=true PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
@@ -113,7 +113,7 @@ RUN printf '%s\n%s\n' "${APK_MIRROR%/}/v3.25/main" "${APK_MIRROR%/}/v3.25/commun
     && git config --system core.quotepath false \
     && fc-cache -f \
     && npm install -g --no-audit --no-fund --registry="${NPM_REGISTRY}" pnpm@12.30.1 \
-    && mkdir -p /data /work /usr/local/opt/dsh
+    && mkdir -p /data /work /go /usr/local/opt/dsh
 
 COPY scripts/chromium-wrapper.sh /usr/local/bin/chromium
 RUN chmod +x /usr/local/bin/chromium
@@ -134,9 +134,9 @@ RUN node -e "import('node-pty').then(m=>{const pty=m.default||m;const p=pty.spaw
     && sh /usr/local/bin/fix-musl-binaries.sh /app/preset-dsh \
     && sh /usr/local/bin/fix-musl-binaries.sh /app/seed
 
-# 工具链与 node-pty 探测放在最终依赖就绪之后执行，确保 PTY 自检真实生效；清理动作与自检放在同一 RUN 内避免额外层残留
+# 工具链与 node-pty 探测放在最终依赖就绪之后执行，确保 PTY 自检真实生效
 COPY scripts/verify-env.sh /tmp/verify-env.sh
-RUN bash /tmp/verify-env.sh && rm -f /tmp/verify-env.sh && (rm -rf /root/.cache /root/.npm /root/.config /root/.local /root/.mnemon /tmp/* /tmp/.[!.]* /var/cache/* 2>/dev/null || true)
+RUN bash /tmp/verify-env.sh && rm -f /tmp/verify-env.sh && rm -rf /root/.cache /root/.npm
 
 COPY --from=web-builder /build/dist/server/server.js /app/server.js
 COPY --from=web-builder /build/dist/public /app/public
@@ -146,10 +146,13 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 # 构建期自检：种子启动验证（用 /app/preset-dsh 副本）与入口挂载覆盖自愈 + /root 持久化验证
 COPY scripts/verify-dsh-boot.mjs /tmp/verify-dsh-boot.mjs
 RUN DSH_BIN="/app/preset-dsh/$(cat /app/version)/lib/node_modules/@deepseek-ai/dsh/lib/bin.js" DSH_SEED_DIR=/app/seed VERIFY_PORT=39179 node /tmp/verify-dsh-boot.mjs \
-    && rm -f /tmp/verify-dsh-boot.mjs && (rm -rf /root/.cache /root/.npm /root/.config /root/.local /root/.mnemon /tmp/* /tmp/.[!.]* 2>/dev/null || true)
+    && rm -f /tmp/verify-dsh-boot.mjs && rm -rf /root/.cache /root/.npm
 
 COPY scripts/verify-entrypoint.sh /tmp/verify-entrypoint.sh
 RUN sh /tmp/verify-entrypoint.sh && rm -f /tmp/verify-entrypoint.sh
+
+# 清理构建期自检产生的临时文件、缓存与测试配置残留
+RUN rm -rf /tmp/* /tmp/.[!.]* /var/cache/* /root/.cache /root/.npm /root/.config /root/.local /root/.mnemon /root/.m2 /root/.gitconfig 2>/dev/null || true
 
 VOLUME ["/data"]
 EXPOSE 3080
