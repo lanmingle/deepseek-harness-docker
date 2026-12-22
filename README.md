@@ -86,6 +86,7 @@ docker compose down
 
 - 挂载覆盖保护：即使外部挂载了空卷或宿主目录覆盖 `/usr/local/opt/dsh`，容器入口也会自动从 `/app/preset-dsh` 恢复预装版本。
 - `root` 数据持久化：容器启动时把 `/root/.m2`、`/root/.ssh`、`/root/.mnemon` 等运行时写入项链接到 `/data/home` 下，重建容器挂载同一 `/data` 卷后配置与插件数据不丢失。
+- 统一数据目录：`/data` 下按用途分为 `envs`、`backups/envs`、`backups/tool-configs`、`logs`、`cache`、`home` 子目录，旧版扁平布局启动时自动迁移。
 - 端口分工：对外 `3080` 由管理服务监听；内部 `3079` 仅供 DSH 子进程在 `127.0.0.1` 监听，不对外映射。
 
 ## 环境参数
@@ -109,18 +110,19 @@ docker compose down
 | 参数名称 | 默认取值 | 作用说明 |
 |---|---|---|
 | `DSH_VERSION` | `0.3.0-rc.4` | 预装 DSH 版本号或 tag，同时作为镜像标签 |
-| `DSH_PLUGINS` | 15 个精确版本插件 | 预装插件列表，空格分隔 `包名@版本`，传空字符串则不预装第三方插件 |
+| `DSH_PLUGINS` | 15 个插件包名 | 预装插件列表，空格分隔包名或 `包名@版本`（默认仅写包名，构建时解析最新版并写入种子），传空字符串则不预装第三方插件 |
+| `DSH_PLUGINS_REFRESH` | `1` | 修改取值可强制打破种子层缓存并重新解析最新插件版本（例如传时间戳） |
 | `NPM_REGISTRY` | `https://registry.npmmirror.com` | 构建与运行默认 npm 源 |
 | `APK_MIRROR` | `https://mirrors.huaweicloud.com/alpine` | Alpine apk 镜像站地址 |
 | `PIP_INDEX_URL` | `https://repo.huaweicloud.com/repository/pypi/simple` | pip 与 uv 默认包源 |
 | `EXTRA_APK_PACKAGES` | 无 | 额外追加安装的 apk 包名列表 |
 
-默认预装的 15 个插件精确版本（不含 `dshmarket`）：
+默认预装的 15 个插件包名（不含 `dshmarket`；默认不写死版本号，构建时解析最新版并以精确版本写入种子 `package.json`）：
 
-- `dsh-mobile-plugin@0.5.209`、`dsh-better-sidebar@0.35.1`、`billion-context@0.1.219`、`ds-harness-remote@0.6.12`
-- `@vfvrpq/dsh-file-explorer@0.2.3`、`@xmanrui/dsh-im@5.14.1`、`dsh-browser@0.1.0`、`dsh-browser-cdp@1.33.5`
-- `@michengai/dsh-archive-manager@1.10.3`、`dsh-mnemon@0.5.72`、`dsh-prompt-rewriter@1.14.0`、`dsh-brief-sidebar@0.9.89`
-- `dsh-remote@2.1.1`、`dsh-context@0.98.0`、`@michengai/dsh-skills-manager@1.5.19`
+- `dsh-mobile-plugin`、`dsh-better-sidebar`、`billion-context`、`ds-harness-remote`
+- `@vfvrpq/dsh-file-explorer`、`@xmanrui/dsh-im`、`dsh-browser`、`dsh-browser-cdp`
+- `@michengai/dsh-archive-manager`、`dsh-mnemon`、`dsh-prompt-rewriter`、`dsh-brief-sidebar`
+- `dsh-remote`、`dsh-context`、`@michengai/dsh-skills-manager`
 
 ## 反代配置
 

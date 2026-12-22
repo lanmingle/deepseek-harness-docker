@@ -23,6 +23,12 @@ interface RemoteVersionsData {
   // 配置对象字段项
   /** error 字段说明 */
   error: string | null;
+  // 配置对象字段项
+  /** fromCache 字段说明 */
+  fromCache?: boolean;
+  // 配置对象字段项
+  /** cachedAt 字段说明 */
+  cachedAt?: string | null;
 }
 
 /** 渲染 VersionsPage 对应的 React 界面组件。
@@ -49,12 +55,19 @@ export function VersionsPage() {
 
   // 局部变量 load 用于当前步骤处理
   const load = useCallback(async (): Promise<void> => {
-    // 调用返回的结果对象，供后续处理使用
-    const r = await request<{ items: ProgramInfo[]; presetVersion: string }>('/dsh-versions');
-    /** setItems 字段配置 */
-    setItems(r.items || []);
-    /** setPreset 字段配置 */
-    setPreset(r.presetVersion || '');
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try {
+      // 调用返回的结果对象，供后续处理使用
+      const r = await request<{ items: ProgramInfo[]; presetVersion: string }>('/dsh-versions');
+      /** setItems 字段配置 */
+      setItems(r.items || []);
+      /** setPreset 字段配置 */
+      setPreset(r.presetVersion || '');
+    // 捕获上方操作抛出的异常并执行恢复或错误处理
+    } catch (e: unknown) {
+      /** showToast 字段配置 */
+      showToast(e instanceof Error ? e.message : String(e), 'error');
+    }
   }, []);
 
   /** useEffect 字段配置 */
@@ -71,25 +84,54 @@ export function VersionsPage() {
     return !q || p.dirName.includes(q) || p.version.includes(q);
   });
 
+  /** loadRemote 处理逻辑。
+   * @param force 是否强制向远端刷新
+   * @param notify 是否展示结果提示
+   */
+  const loadRemote = useCallback(async (force: boolean, notify: boolean): Promise<void> => {
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try {
+      // 调用返回的结果对象，供后续处理使用
+      const r = await request<RemoteVersionsData>(`/dsh-versions/remote${force ? '?refresh=1' : ''}`);
+      /** setRemote 字段配置 */
+      setRemote(r);
+      // 条件满足时执行对应分支处理
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (notify) {
+        // 条件满足时执行对应分支处理
+        // 控制分支处理说明
+        /** if  字段配置 */
+        if (r.error) {
+          /** showToast 字段配置 */
+          showToast(r.error, 'error');
+        }
+        else {
+          /** showToast 字段配置 */
+          showToast('远端版本列表已更新', 'success');
+        }
+      }
+    // 捕获上方操作抛出的异常并执行恢复或错误处理
+    } catch (e: unknown) {
+      // 条件满足时执行对应分支处理
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (notify) {
+        /** showToast 字段配置 */
+        showToast(e instanceof Error ? e.message : String(e), 'error');
+      }
+    }
+  }, []);
+
+  // 首次进入页面默认加载远端版本（优先使用数据卷缓存，不重复请求远端）
+  /** useEffect 字段配置 */
+  useEffect(() => { void loadRemote(false, false); }, [loadRemote]);
+
   /** handleLoadRemote 处理逻辑。
    * @returns 处理结果
    */
   const handleLoadRemote = async (): Promise<void> => {
-    // 调用返回的结果对象，供后续处理使用
-    const r = await request<RemoteVersionsData>('/dsh-versions/remote?refresh=1');
-    /** setRemote 字段配置 */
-    setRemote(r);
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
-    if (r.error) {
-      /** showToast 字段配置 */
-      showToast(r.error, 'error');
-    }
-    else {
-      /** showToast 字段配置 */
-      showToast('远端版本列表已更新', 'success');
-    }
+    await loadRemote(true, true);
   };
 
   /** handleInstall 处理逻辑。
@@ -218,7 +260,7 @@ export function VersionsPage() {
         </Select>
         <Button size="sm" variant="danger" onClick={handleBatchDelete}>批量删除选中</Button>
       </div>
-      {remote?.distTags && <div className="text-xs text-slate-500 mb-3">远端标签：{Object.entries(remote.distTags).map(([k, v]) => `${k}=${v}`).join('，')}</div>}
+      {remote?.distTags && <div className="text-xs text-slate-500 mb-3">远端标签：{Object.entries(remote.distTags).map(([k, v]) => `${k}=${v}`).join('，')}{remote.fromCache ? '（来自缓存，点击「拉取远端版本」更新）' : ''}</div>}
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead><tr className="text-left text-xs text-slate-500 bg-slate-50 border-b border-line">

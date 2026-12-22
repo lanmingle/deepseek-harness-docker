@@ -19,6 +19,8 @@ export function CleanupPage() {
   const [envs, setEnvs] = useState<EnvInfo[]>([]);
   // 待处理的值，供后续处理使用
   const [targetEnvId, setTargetEnvId] = useState('');
+  // 待处理的值，供后续处理使用
+  const [envsLoading, setEnvsLoading] = useState(true);
   // 局部变量 openTask 用于当前步骤处理
   const openTask = useTaskStore((s) => s.openTask);
   // 局部变量 refreshTick 用于当前步骤处理
@@ -26,16 +28,29 @@ export function CleanupPage() {
 
   // 局部变量 load 用于当前步骤处理
   const load = useCallback(async (): Promise<void> => {
-    // 待处理的值，供后续处理使用
-    const [o, e] = await Promise.all([request<StorageOverview>('/storage/overview'), request<{ items: EnvInfo[] }>('/envs')]);
-    /** setOv 字段配置 */
-    setOv(o);
-    // 局部变量 stopped 用于当前步骤处理
-    const stopped = (e.items || []).filter((x) => !x.running);
-    /** setEnvs 字段配置 */
-    setEnvs(stopped);
-    /** setTargetEnvId 字段配置 */
-    setTargetEnvId((prev) => (prev && stopped.some((s) => s.id === prev) ? prev : stopped[0]?.id || ''));
+    /** setEnvsLoading 字段配置 */
+    setEnvsLoading(true);
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try {
+      // 待处理的值，供后续处理使用
+      const [o, e] = await Promise.all([request<StorageOverview>('/storage/overview'), request<{ items: EnvInfo[] }>('/envs')]);
+      /** setOv 字段配置 */
+      setOv(o);
+      // 局部变量 stopped 用于当前步骤处理
+      const stopped = (e.items || []).filter((x) => !x.running);
+      /** setEnvs 字段配置 */
+      setEnvs(stopped);
+      /** setTargetEnvId 字段配置 */
+      setTargetEnvId((prev) => (prev && stopped.some((s) => s.id === prev) ? prev : stopped[0]?.id || ''));
+    // 捕获上方操作抛出的异常并执行恢复或错误处理
+    } catch (e: unknown) {
+      /** showToast 字段配置 */
+      showToast(e instanceof Error ? e.message : String(e), 'error');
+    // 无论是否发生异常都执行收尾清理逻辑
+    } finally {
+      /** setEnvsLoading 字段配置 */
+      setEnvsLoading(false);
+    }
   }, []);
 
   /** useEffect 字段配置 */
@@ -100,7 +115,18 @@ export function CleanupPage() {
             <tr className="border-b border-slate-100">
               <td className="py-3 px-2 font-medium">环境孤儿依赖</td>
               <td className="px-2 text-xs text-slate-500">对选定的未运行环境执行官方 pnpm prune，清除不再被 package.json 引用的多余包文件。</td>
-              <td className="px-2"><div className="flex items-center gap-2"><Select className="w-44" value={targetEnvId} onChange={(e) => setTargetEnvId(e.target.value)}>{envs.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</Select><Button size="sm" disabled={!targetEnvId} onClick={() => runClean('prune-deps', '对所选环境执行 pnpm prune 清理多余依赖文件？')}>执行清理</Button></div></td>
+              <td className="px-2">
+                {envsLoading ? (
+                  <span className="text-xs text-slate-400">正在扫描未运行环境...</span>
+                ) : envs.length ? (
+                  <div className="flex items-center gap-2">
+                    <Select className="w-44" value={targetEnvId} onChange={(e) => setTargetEnvId(e.target.value)}>{envs.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</Select>
+                    <Button size="sm" disabled={!targetEnvId} onClick={() => runClean('prune-deps', '对所选环境执行 pnpm prune 清理多余依赖文件？')}>执行清理</Button>
+                  </div>
+                ) : (
+                  <span className="text-xs text-slate-400">暂无未运行环境，无需清理孤儿依赖</span>
+                )}
+              </td>
             </tr>
             <tr className="border-b border-slate-100">
               <td className="py-3 px-2 font-medium">包管理缓存（{formatBytes(ov?.pnpmStore.size)}）</td>

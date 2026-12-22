@@ -101,6 +101,101 @@ export const fixKoffiMuslInDir = (rootDir: string): number => {
   return fixed;
 };
 
+/** 将旧版分散的数据目录迁移到统一子目录结构，兼容已有数据卷。 */
+export const migrateDataLayout = (): void => {
+  // 尝试执行下方操作，异常时交由捕获块处理
+  try {
+    // 局部变量 dataDir 用于当前步骤处理
+    const dataDir = paths.dataDir;
+    // 局部变量 logsDir 用于当前步骤处理
+    const logsDir = paths.logsDir;
+    // 局部变量 envBackupsDir 用于当前步骤处理
+    const envBackupsDir = paths.backupsDir;
+    // 局部变量 toolBackupsDir 用于当前步骤处理
+    const toolBackupsDir = paths.toolBackupsDir;
+    fs.mkdirSync(logsDir, { recursive: true });
+    fs.mkdirSync(envBackupsDir, { recursive: true });
+    fs.mkdirSync(toolBackupsDir, { recursive: true });
+    fs.mkdirSync(paths.cacheDir, { recursive: true });
+    // 旧日志文件从 /data 根目录迁入 /data/logs
+    // 遍历集合逐项处理
+    // 控制分支处理说明
+    /** for  字段配置 */
+    for (const name of ['dsh.log', 'dsh.log.1', 'operations.log']) {
+      // 局部变量 oldFile 用于当前步骤处理
+      const oldFile = path.join(dataDir, name);
+      // 局部变量 newFile 用于当前步骤处理
+      const newFile = path.join(logsDir, name);
+      // 条件满足时执行对应分支处理
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (fs.existsSync(oldFile) && !fs.existsSync(newFile)) {
+        /** moveDir 字段配置 */
+        moveDir(oldFile, newFile);
+      }
+    }
+    // 旧工具配置备份目录 /data/config-backups 迁入 /data/backups/tool-configs
+    // 局部变量 oldToolBackups 用于当前步骤处理
+    const oldToolBackups = path.join(dataDir, 'config-backups');
+    // 条件满足时执行对应分支处理
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (fs.existsSync(oldToolBackups) && fs.statSync(oldToolBackups).isDirectory()) {
+      // 遍历集合逐项处理
+      // 控制分支处理说明
+      /** for  字段配置 */
+      for (const entry of fs.readdirSync(oldToolBackups)) {
+        // 局部变量 src 用于当前步骤处理
+        const src = path.join(oldToolBackups, entry);
+        // 局部变量 dest 用于当前步骤处理
+        const dest = path.join(toolBackupsDir, entry);
+        // 条件满足时执行对应分支处理
+        // 控制分支处理说明
+        /** if  字段配置 */
+        if (!fs.existsSync(dest)) {
+          /** moveDir 字段配置 */
+          moveDir(src, dest);
+        }
+      }
+      // 尝试执行下方操作，异常时交由捕获块处理
+      try { fs.rmSync(oldToolBackups, { recursive: true, force: true }); } catch { }
+    }
+    // 旧环境备份直接放在 /data/backups 下，迁入 /data/backups/envs 子目录
+    // 局部变量 backupsRoot 用于当前步骤处理
+    const backupsRoot = paths.backupsRootDir;
+    // 条件满足时执行对应分支处理
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (fs.existsSync(backupsRoot) && fs.statSync(backupsRoot).isDirectory()) {
+      // 遍历集合逐项处理
+      // 控制分支处理说明
+      /** for  字段配置 */
+      for (const entry of fs.readdirSync(backupsRoot)) {
+        // 跳过统一布局下的子目录
+        // 控制分支处理说明
+        /** if  字段配置 */
+        if (entry === 'envs' || entry === 'tool-configs') {
+          continue;
+        }
+        // 局部变量 src 用于当前步骤处理
+        const src = path.join(backupsRoot, entry);
+        // 局部变量 dest 用于当前步骤处理
+        const dest = path.join(envBackupsDir, entry);
+        // 目标不存在时迁移旧环境备份
+        // 控制分支处理说明
+        /** if  字段配置 */
+        if (!fs.existsSync(dest)) {
+          /** moveDir 字段配置 */
+          moveDir(src, dest);
+        }
+      }
+    }
+  // 捕获上方操作抛出的异常并执行恢复或错误处理
+  } catch (e) {
+    console.error('[manager] 数据目录迁移失败:', e instanceof Error ? e.message : String(e));
+  }
+};
+
 /** presetVersion 函数的业务处理逻辑。
  * @returns 处理结果
  */

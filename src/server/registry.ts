@@ -1,9 +1,12 @@
 // registry.ts 模块：封装该文件相关的类型、常量与函数实现
+import fs from 'node:fs';
+
 import semver from 'semver';
 
 import { classifyCompat } from './compat';
 import { effectiveRegistry } from './config';
 import { HttpError } from './http-error';
+import { paths } from './paths';
 
 /** handle 函数的业务处理逻辑。
  */
@@ -123,9 +126,27 @@ const sortVersionsDesc = (versions: string[]): string[] => {
 };
 
 /** 读取并返回所需的listDshRemoteVersions数据结果。
- * @param force force 入参
+ * @param force 是否强制刷新远端数据
  */
 export const listDshRemoteVersions = async (force = false) => {
+  // 非强制刷新时优先读取持久化缓存，容器重启后仍可直接复用
+  // 条件满足时执行对应分支处理
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (!force) {
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try {
+      // 局部变量 cached 用于当前步骤处理
+      const cached = JSON.parse(fs.readFileSync(paths.remoteVersionsCacheFile, 'utf8')) as { savedAt?: number; distTags?: Record<string, string>; versions?: { version: string; publishedAt: string | null; prerelease?: boolean }[] };
+      // 缓存结构有效时直接返回，避免重复请求远端 registry
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (cached && cached.distTags && Array.isArray(cached.versions)) {
+        return { distTags: cached.distTags, versions: cached.versions, error: null, fromCache: true, cachedAt: cached.savedAt ? new Date(cached.savedAt).toISOString() : null };
+      }
+    // 捕获上方操作抛出的异常并执行恢复或错误处理
+    } catch { }
+  }
   // 尝试执行下方操作，异常时交由捕获块处理
   try {
     // npm 包元数据 packument 对象，供后续处理使用
@@ -144,7 +165,16 @@ export const listDshRemoteVersions = async (force = false) => {
       /** prerelease 字段配置 */
       prerelease: Boolean(semver.prerelease(v)),
     }));
-    return { distTags: tags, versions: all, error: null };
+    // 局部变量 savedAt 用于当前步骤处理
+    const savedAt = Date.now();
+    // 将拉取结果写入数据卷缓存文件，供后续默认读取与重启后复用
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try {
+      fs.mkdirSync(paths.cacheDir, { recursive: true });
+      fs.writeFileSync(paths.remoteVersionsCacheFile, JSON.stringify({ savedAt, distTags: tags, versions: all }, null, 2), 'utf8');
+    // 捕获上方操作抛出的异常并执行恢复或错误处理
+    } catch { }
+    return { distTags: tags, versions: all, error: null, fromCache: false, cachedAt: new Date(savedAt).toISOString() };
   // 捕获上方操作抛出的异常并执行恢复或错误处理
   } catch (e) {
     return { distTags: null, versions: [], error: (e instanceof Error ? e.message : String(e)) || String(e) };

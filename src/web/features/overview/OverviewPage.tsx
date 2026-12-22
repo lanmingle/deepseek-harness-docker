@@ -124,9 +124,9 @@ export function OverviewPage() {
         </Card>
         <Card className="!mb-0" title="快捷操作">
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="primary" onClick={() => handleControl('start')}>{t('start')}</Button>
-            <Button size="sm" onClick={() => handleControl('stop')}>{t('stop')}</Button>
-            <Button size="sm" onClick={() => handleControl('restart')}>{t('restart')}</Button>
+            <Button size="sm" variant="primary" disabled={d.state === 'running' || d.state === 'starting'} onClick={() => handleControl('start')}>{t('start')}</Button>
+            <Button size="sm" disabled={d.state === 'stopped' || d.state === 'error'} onClick={() => handleControl('stop')}>{t('stop')}</Button>
+            <Button size="sm" disabled={d.state === 'stopped' || d.state === 'starting'} onClick={() => handleControl('restart')}>{t('restart')}</Button>
             <a href="/" target="_blank" rel="noopener" className="px-2.5 py-1 text-xs rounded-lg border border-slate-300 bg-white hover:bg-slate-50">{t('openDsh')}</a>
           </div>
         </Card>
@@ -212,28 +212,36 @@ export function OverviewPage() {
       </Card>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Card title="运行环境工具链版本" actions={<span className="text-xs text-slate-500">{status.toolchains.loading ? '低并发后台探测中...' : '精简工具链'}</span>}>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead><tr className="text-left text-xs text-slate-500 border-b border-line"><th className="py-2">工具</th><th>版本</th></tr></thead>
+        <Card className="!mb-0" title="运行环境工具链版本" actions={<span className="text-xs text-slate-500">{status.toolchains.loading ? '低并发后台探测中...' : '精简工具链'}</span>}>
+          <div className="overflow-hidden">
+            <table className="w-full table-fixed text-sm">
+              <thead><tr className="text-left text-xs text-slate-500 border-b border-line"><th className="py-2 pr-4 w-32">工具</th><th className="py-2 text-right">版本</th></tr></thead>
               <tbody>
                 {status.toolchains.items.map((it) => (
-                  <tr key={it.name} className="border-b border-slate-100"><td className="py-1.5 text-slate-700">{it.name}</td><td className="font-mono text-xs">{it.version}</td></tr>
+                  <tr key={it.name} className="border-b border-slate-100 last:border-0">
+                    <td className="py-2 pr-4 align-top text-slate-700 whitespace-nowrap">{it.name}</td>
+                    <td className="py-2 align-top font-mono text-[11px] leading-5 text-slate-600 text-right break-all" title={it.version}>{it.version}</td>
+                  </tr>
                 ))}
               </tbody>
             </table>
           </div>
         </Card>
-        <Card title="运行环境信息">
-          <div className="grid grid-cols-2 gap-y-2 text-sm">
-            <span className="text-slate-500">管理路由前缀</span><span className="font-mono text-xs">/__admin/</span>
-            <span className="text-slate-500">数据目录</span><span className="font-mono text-xs">{String(status.envInfo.dataDir)}</span>
-            <span className="text-slate-500">默认工作目录</span><span className="font-mono text-xs">{String(status.envInfo.workDir)}</span>
-            <span className="text-slate-500">DSH 程序目录</span><span className="font-mono text-xs">{String(status.envInfo.dshInstallDir)}</span>
-            <span className="text-slate-500">时区 / 编码</span><span>{String(status.envInfo.tz)} / {String(status.envInfo.lang)}</span>
-            <span className="text-slate-500">npm 源</span><span className="font-mono text-xs break-all">{status.registry.effective}</span>
-            <span className="text-slate-500">密码策略</span><span className="text-xs">{status.auth.envManaged ? '环境变量托管' : '本地配置（可改密）'}</span>
-            <span className="text-slate-500">运行实例数</span><span className="text-xs">严格单实例（固定 3079）</span>
+        <Card className="!mb-0" title="运行环境信息">
+          <div className="overflow-hidden">
+            <table className="w-full table-fixed text-sm">
+              <thead><tr className="text-left text-xs text-slate-500 border-b border-line"><th className="py-2 pr-4 w-32">配置项</th><th className="py-2 text-right">当前值</th></tr></thead>
+              <tbody>
+                <tr className="border-b border-slate-100"><td className="py-2 pr-4 align-top text-slate-500 whitespace-nowrap">管理路由前缀</td><td className="py-2 align-top font-mono text-[11px] leading-5 text-right break-all">/__admin/</td></tr>
+                <tr className="border-b border-slate-100"><td className="py-2 pr-4 align-top text-slate-500 whitespace-nowrap">数据目录</td><td className="py-2 align-top font-mono text-[11px] leading-5 text-right break-all">{String(status.envInfo.dataDir)}</td></tr>
+                <tr className="border-b border-slate-100"><td className="py-2 pr-4 align-top text-slate-500 whitespace-nowrap">默认工作目录</td><td className="py-2 align-top font-mono text-[11px] leading-5 text-right break-all">{String(status.envInfo.workDir)}</td></tr>
+                <tr className="border-b border-slate-100"><td className="py-2 pr-4 align-top text-slate-500 whitespace-nowrap">DSH 程序目录</td><td className="py-2 align-top font-mono text-[11px] leading-5 text-right break-all">{String(status.envInfo.dshInstallDir)}</td></tr>
+                <tr className="border-b border-slate-100"><td className="py-2 pr-4 align-top text-slate-500 whitespace-nowrap">时区 / 编码</td><td className="py-2 align-top text-[11px] leading-5 text-right break-all">{String(status.envInfo.tz)} / {String(status.envInfo.lang)}</td></tr>
+                <tr className="border-b border-slate-100"><td className="py-2 pr-4 align-top text-slate-500 whitespace-nowrap">npm 源</td><td className="py-2 align-top font-mono text-[11px] leading-5 text-right break-all">{status.registry.effective}</td></tr>
+                <tr className="border-b border-slate-100"><td className="py-2 pr-4 align-top text-slate-500 whitespace-nowrap">密码策略</td><td className="py-2 align-top text-[11px] leading-5 text-right">{status.auth.envManaged ? '环境变量托管' : '本地配置（可改密）'}</td></tr>
+                <tr><td className="py-2 pr-4 align-top text-slate-500 whitespace-nowrap">运行实例数</td><td className="py-2 align-top text-[11px] leading-5 text-right">严格单实例（固定 3079）</td></tr>
+              </tbody>
+            </table>
           </div>
         </Card>
       </div>

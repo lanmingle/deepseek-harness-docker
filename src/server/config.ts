@@ -189,6 +189,9 @@ export const reloadConfig = (): AppConfig => {
   fs.mkdirSync(paths.dataDir, { recursive: true });
   fs.mkdirSync(paths.envsDir, { recursive: true });
   fs.mkdirSync(paths.backupsDir, { recursive: true });
+  fs.mkdirSync(paths.toolBackupsDir, { recursive: true });
+  fs.mkdirSync(paths.cacheDir, { recursive: true });
+  fs.mkdirSync(paths.logsDir, { recursive: true });
   // 局部变量 file 用于当前步骤处理
   const file = paths.configFile;
   // 当前应用配置快照对象，供后续处理使用

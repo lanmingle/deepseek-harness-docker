@@ -5,14 +5,33 @@ import path from 'node:path';
 
 import { getConfig, updateConfig, type CustomConfigMeta } from './config';
 import { HttpError } from './http-error';
+import { paths } from './paths';
 
 // 每个配置档案最多保留的历史备份份数（超出后删最旧）
 const MAX_BACKUPS_PER_KEY = 10;
-// 备份根目录（位于持久化数据卷内）
+// 返回当前运行用户主目录，默认容器内为 /root
+/** userHome 函数的业务处理逻辑。
+ * @returns 用户主目录路径
+ */
+const userHome = (): string => process.env.HOME || '/root';
+/** 展开路径开头的 ~ 为主目录。
+ * @param p 原始路径
+ * @returns 展开后的绝对路径或原路径
+ */
+const expandHome = (p: string): string => {
+  // 条件满足时执行对应分支处理
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (p === '~') {
+    return userHome();
+  }
+  return p.startsWith('~/') ? path.join(userHome(), p.slice(2)) : p;
+};
+// 备份根目录（位于持久化数据卷内统一 backups/tool-configs 子目录）
 /** backupRoot 函数的业务处理逻辑。
  * @returns 处理结果
  */
-const backupRoot = (): string => path.join(process.env.DATA_DIR || '/data', 'config-backups');
+const backupRoot = (): string => paths.toolBackupsDir;
 
 /** handle 函数的业务处理逻辑。
  */
@@ -29,6 +48,8 @@ export interface ToolProfileDef {
   /** handle 函数的业务处理逻辑。
    */
   path: string;
+  /** 该档案支持的全部候选路径（自动优先选取已存在的路径） */
+  candidates: string[];
   /** handle 函数的业务处理逻辑。
    */
   syntax: string;
@@ -37,17 +58,57 @@ export interface ToolProfileDef {
   hint: string;
 }
 
-// 局部变量 BUILTIN_PROFILES 用于当前步骤处理
-const BUILTIN_PROFILES: ToolProfileDef[] = [
-  { key: 'maven-settings', group: 'Maven', name: 'Maven settings.xml', path: '/root/.m2/settings.xml', syntax: 'xml', hint: '配置 Maven 镜像仓库（如阿里云镜像）、代理与私服认证，保存前自动备份。' },
-  { key: 'npm-user', group: 'npm', name: 'npm 用户配置 ~/.npmrc', path: '/root/.npmrc', syntax: 'ini', hint: '全局 npm/pnpm 默认配置（registry、代理、allow-scripts 等），键值对一行一项。' },
-  { key: 'npm-work', group: 'npm', name: 'npm 项目配置 /work/.npmrc', path: '/work/.npmrc', syntax: 'ini', hint: '工作区项目级 .npmrc，优先于用户级配置。' },
-  { key: 'ssh-config', group: 'SSH', name: 'SSH 客户端 config', path: '/root/.ssh/config', syntax: 'ssh', hint: '定义 SSH 主机别名 Host / HostName / User / Port / IdentityFile。' },
-  { key: 'ssh-authorized', group: 'SSH', name: 'SSH 授权公钥 authorized_keys', path: '/root/.ssh/authorized_keys', syntax: 'lines', hint: '允许登录容器的公钥列表，每行一把公钥。' },
-  { key: 'git-global', group: 'Git', name: 'Git 全局配置 ~/.gitconfig', path: '/root/.gitconfig', syntax: 'ini', hint: 'Git 全局 user.name、user.email、alias、core 等配置（保存时自动做语法校验）。' },
-  { key: 'pip-conf', group: 'Python', name: 'pip 配置 pip.conf', path: '/root/.config/pip/pip.conf', syntax: 'ini', hint: 'pip 用户级配置（[global] 下 index-url 等；注意环境变量 PIP_INDEX_URL 优先级更高）。' },
-  { key: 'docker-config', group: 'Docker', name: 'Docker 客户端 config.json', path: '/root/.docker/config.json', syntax: 'json', hint: 'Docker 客户端镜像仓库认证与代理配置（JSON 格式保存前自动校验）。' },
-];
+// 内置档案种子定义：一个档案可声明多个候选路径，自动选用已存在的那个
+interface BuiltinProfileSeed {
+  /** 档案唯一键名 */
+  key: string;
+  /** 分组名称 */
+  group: string;
+  /** 展示名称 */
+  name: string;
+  /** 候选路径列表（支持 ~ 展开） */
+  paths: string[];
+  /** 语法类型 */
+  syntax: string;
+  /** 页面提示文本 */
+  hint: string;
+}
+
+/** 将种子定义解析为包含实际选用路径的档案定义。
+ * @param seed 内置档案种子定义
+ * @returns 解析后的档案定义
+ */
+const materializeProfile = (seed: BuiltinProfileSeed): ToolProfileDef => {
+  // 局部变量 candidates 用于当前步骤处理
+  const candidates = seed.paths.map(expandHome);
+  // 局部变量 picked 用于当前步骤处理
+  const picked = candidates.find((p) => fs.existsSync(p)) || candidates[0];
+  return { key: seed.key, group: seed.group, name: seed.name, path: picked, candidates, syntax: seed.syntax, hint: seed.hint };
+};
+
+/** 构建内置工具配置档案列表。
+ * @returns 内置档案定义数组
+ */
+const buildBuiltinProfiles = (): ToolProfileDef[] => {
+  // 局部变量 pipPaths 用于当前步骤处理
+  const pipPaths = ['~/.config/pip/pip.conf', '~/.pip/pip.conf'];
+  // 环境变量指定的 pip 配置路径优先作为候选
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (process.env.PIP_CONFIG_FILE) {
+    pipPaths.unshift(process.env.PIP_CONFIG_FILE);
+  }
+  return [
+    materializeProfile({ key: 'maven-settings', group: 'Maven', name: 'Maven settings.xml', paths: ['~/.m2/settings.xml'], syntax: 'xml', hint: '配置 Maven 镜像仓库（如阿里云镜像）、代理与私服认证，保存前自动备份。' }),
+    materializeProfile({ key: 'npm-user', group: 'npm', name: 'npm 用户配置 ~/.npmrc', paths: ['~/.npmrc'], syntax: 'ini', hint: '全局 npm/pnpm 默认配置（registry、代理、allow-scripts 等），键值对一行一项。' }),
+    materializeProfile({ key: 'npm-work', group: 'npm', name: 'npm 项目配置 /work/.npmrc', paths: ['/work/.npmrc'], syntax: 'ini', hint: '工作区项目级 .npmrc，优先于用户级配置。' }),
+    materializeProfile({ key: 'ssh-config', group: 'SSH', name: 'SSH 客户端 config', paths: ['~/.ssh/config'], syntax: 'ssh', hint: '定义 SSH 主机别名 Host / HostName / User / Port / IdentityFile。' }),
+    materializeProfile({ key: 'ssh-authorized', group: 'SSH', name: 'SSH 授权公钥 authorized_keys', paths: ['~/.ssh/authorized_keys'], syntax: 'lines', hint: '允许登录容器的公钥列表，每行一把公钥。' }),
+    materializeProfile({ key: 'git-global', group: 'Git', name: 'Git 全局配置', paths: ['~/.gitconfig', '~/.config/git/config'], syntax: 'ini', hint: 'Git 全局 user.name、user.email、alias、core 等配置（保存时自动做语法校验）；同时兼容 ~/.config/git/config。' }),
+    materializeProfile({ key: 'pip-conf', group: 'Python', name: 'pip 配置 pip.conf', paths: pipPaths, syntax: 'ini', hint: 'pip 用户级配置（[global] 下 index-url 等；自动识别 ~/.config/pip/pip.conf、~/.pip/pip.conf 及 PIP_CONFIG_FILE）。' }),
+    materializeProfile({ key: 'docker-config', group: 'Docker', name: 'Docker 客户端 config.json', paths: ['~/.docker/config.json'], syntax: 'json', hint: 'Docker 客户端镜像仓库认证与代理配置（JSON 格式保存前自动校验）。' }),
+  ];
+};
 
 /** safeKeyDir 处理逻辑。
  * @param key 键名标识
@@ -60,7 +121,7 @@ const safeKeyDir = (key: string): string => key.replace(/[^a-zA-Z0-9_-]/g, '_');
  */
 export const resolveProfileKey = (key: string): { def: ToolProfileDef; isCustom: boolean } => {
   // 局部变量 found 用于当前步骤处理
-  const found = BUILTIN_PROFILES.find((p) => p.key === key);
+  const found = buildBuiltinProfiles().find((p) => p.key === key);
   // 条件满足时执行对应分支处理
   // 控制分支处理说明
   /** if  字段配置 */
@@ -82,7 +143,7 @@ export const resolveProfileKey = (key: string): { def: ToolProfileDef; isCustom:
       return {
         // 配置对象字段项
         /** def 字段配置 */
-        def: { key, group: '自定义', name: meta.name, path: meta.path, syntax: 'text', hint: meta.note || '用户登记的自定义配置文件' },
+        def: { key, group: '自定义', name: meta.name, path: meta.path, candidates: [meta.path], syntax: 'text', hint: meta.note || '用户登记的自定义配置文件' },
         // 配置对象字段项
         /** isCustom 字段配置 */
         isCustom: true,
@@ -113,7 +174,7 @@ export const readToolProfile = (key: string): Record<string, unknown> => {
   /** if  字段配置 */
   if (key === 'ssh-config' || key === 'ssh-authorized') {
     // 局部变量 sshDir 用于当前步骤处理
-    const sshDir = '/root/.ssh';
+    const sshDir = path.join(userHome(), '.ssh');
     // 局部变量 pubKeys 用于当前步骤处理
     const pubKeys: { file: string; publicKey: string; fingerprint: string; privateExists: boolean }[] = [];
     // 条件满足时执行对应分支处理
@@ -152,6 +213,9 @@ export const readToolProfile = (key: string): Record<string, unknown> => {
     // 配置对象字段项
     /** path 字段配置 */
     path: def.path,
+    // 配置对象字段项
+    /** candidates 字段配置 */
+    candidates: def.candidates,
     // 配置对象字段项
     /** syntax 字段配置 */
     syntax: def.syntax,
@@ -358,7 +422,7 @@ export const deleteProfileBackup = (key: string, fileName: string): void => {
  */
 export const generateSshKeyPair = (comment?: string): Record<string, unknown> => {
   // 局部变量 sshDir 用于当前步骤处理
-  const sshDir = '/root/.ssh';
+  const sshDir = path.join(userHome(), '.ssh');
   fs.mkdirSync(sshDir, { recursive: true, mode: 0o700 });
   // 局部变量 baseName 用于当前步骤处理
   const baseName = 'id_ed25519';
@@ -406,7 +470,10 @@ export const addAuthorizedPublicKey = (publicKey: string): void => {
     throw new HttpError(400, '公钥格式不正确，应以 ssh-ed25519 / ssh-rsa / ecdsa-sha2-... 开头');
   }
   // 局部变量 cur 用于当前步骤处理
-  const cur = fs.existsSync('/root/.ssh/authorized_keys') ? fs.readFileSync('/root/.ssh/authorized_keys', 'utf8') : '';
+  const akFile = path.join(userHome(), '.ssh', 'authorized_keys');
+  // 读取现有授权公钥内容，文件不存在时按空处理
+  // 局部变量 cur 用于当前步骤处理
+  const cur = fs.existsSync(akFile) ? fs.readFileSync(akFile, 'utf8') : '';
   // 文本按行拆分后的数组，供后续处理使用
   const lines = cur.split('\n').filter((l) => l.trim());
   // 条件满足时执行对应分支处理
@@ -424,7 +491,10 @@ export const addAuthorizedPublicKey = (publicKey: string): void => {
  */
 export const removeAuthorizedPublicKey = (index: number): void => {
   // 局部变量 cur 用于当前步骤处理
-  const cur = fs.existsSync('/root/.ssh/authorized_keys') ? fs.readFileSync('/root/.ssh/authorized_keys', 'utf8') : '';
+  const akFile = path.join(userHome(), '.ssh', 'authorized_keys');
+  // 读取现有授权公钥内容，文件不存在时按空处理
+  // 局部变量 cur 用于当前步骤处理
+  const cur = fs.existsSync(akFile) ? fs.readFileSync(akFile, 'utf8') : '';
   // 局部变量 rawLines 用于当前步骤处理
   const rawLines = cur.split('\n');
   // 局部变量 nonEmpty 用于当前步骤处理
@@ -447,7 +517,7 @@ export const removeAuthorizedPublicKey = (index: number): void => {
  * @returns 处理结果
  */
 export const listBuiltinProfiles = (): Record<string, unknown>[] => {
-  return BUILTIN_PROFILES.map((def) => {
+  return buildBuiltinProfiles().map((def) => {
     // 局部变量 exists 用于当前步骤处理
     const exists = fs.existsSync(def.path);
     // 文件或进程状态信息，供后续处理使用
@@ -561,7 +631,7 @@ export const deleteCustomProfile = (id: string, deleteFile: boolean): void => {
   // 条件满足时执行对应分支处理
   // 控制分支处理说明
   /** if  字段配置 */
-  if (deleteFile && fs.existsSync(meta.path) && !PROTECTED_CUSTOM_ROOTS.has(meta.path)) {
+  if (deleteFile && fs.existsSync(meta.path) && !PROTECTED_CUSTOM_ROOTS.has(meta.path) && meta.path !== path.join(userHome(), '.ssh', 'authorized_keys')) {
     // 尝试执行下方操作，异常时交由捕获块处理
     try { fs.rmSync(meta.path, { force: true }); } catch { }
   }

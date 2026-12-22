@@ -1,6 +1,6 @@
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 ARG DSH_VERSION=0.3.0-rc.4
-ARG DSH_PLUGINS="dsh-mobile-plugin@0.5.209 dsh-better-sidebar@0.35.1 billion-context@0.1.219 ds-harness-remote@0.6.12 @vfvrpq/dsh-file-explorer@0.2.3 @xmanrui/dsh-im@5.14.1 dsh-browser@0.1.0 dsh-browser-cdp@1.33.5 @michengai/dsh-archive-manager@1.10.3 dsh-mnemon@0.5.72 dsh-prompt-rewriter@1.14.0 dsh-brief-sidebar@0.9.89 dsh-remote@2.1.1 dsh-context@0.98.0 @michengai/dsh-skills-manager@1.5.19"
+ARG DSH_PLUGINS="dsh-mobile-plugin dsh-better-sidebar billion-context ds-harness-remote @vfvrpq/dsh-file-explorer @xmanrui/dsh-im dsh-browser dsh-browser-cdp @michengai/dsh-archive-manager dsh-mnemon dsh-prompt-rewriter dsh-brief-sidebar dsh-remote dsh-context @michengai/dsh-skills-manager"
 ARG APK_MIRROR=https://mirrors.huaweicloud.com/alpine
 ARG PIP_INDEX_URL=https://repo.huaweicloud.com/repository/pypi/simple
 ARG EXTRA_APK_PACKAGES=""
@@ -34,6 +34,7 @@ FROM node:26.15-alpine3.25 AS dsh-builder
 ARG NPM_REGISTRY
 ARG DSH_VERSION
 ARG DSH_PLUGINS
+ARG DSH_PLUGINS_REFRESH=1
 ARG APK_MIRROR
 
 RUN printf '%s\n%s\n' "${APK_MIRROR%/}/v3.25/main" "${APK_MIRROR%/}/v3.25/community" > /etc/apk/repositories \
@@ -54,7 +55,7 @@ ENV PNPM_STORE_DIR=/app/pnpm-store
 
 # 种子用 cp -al 硬链接拷贝到输出树，再把 store mv 进同一输出树，最终单条 COPY 保留硬链接避免双份占空间
 RUN sh /build/fix-musl-binaries.sh /usr/local/opt/dsh \
-    && NPM_REGISTRY="${NPM_REGISTRY}" DSH_PLUGINS="${DSH_PLUGINS}" DSH_PRESET_PREFIX=/usr/local/opt/dsh/.preset-tmp OUT_DIR=/out/seed-stage DSH_INSTALL_DIR=/out/app-tree/preset-dsh PNPM_STORE_DIR=/app/pnpm-store node /build/build-seed.mjs \
+    && NPM_REGISTRY="${NPM_REGISTRY}" DSH_PLUGINS="${DSH_PLUGINS}" DSH_PLUGINS_REFRESH="${DSH_PLUGINS_REFRESH}" DSH_PRESET_PREFIX=/usr/local/opt/dsh/.preset-tmp OUT_DIR=/out/seed-stage DSH_INSTALL_DIR=/out/app-tree/preset-dsh PNPM_STORE_DIR=/app/pnpm-store node /build/build-seed.mjs \
     && mkdir -p /out/app-tree \
     && (cp -al /out/seed-stage/seed /out/app-tree/seed || cp -a /out/seed-stage/seed /out/app-tree/seed) \
     && cp /out/seed-stage/version /out/app-tree/version \
@@ -89,7 +90,7 @@ ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 \
 
 ENV PATH="/usr/local/bin:/go/bin:${JAVA_HOME}/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-# 剔除体积大的非核心包与大文件（gradle、clang、gdb、buildx、思源全套字体、jmods、Python 静态库等），保留核心编译与运行能力
+# 剔除体积大的非核心包与大文件（gradle、clang、gdb、buildx、思源全套字体、jmods、vim、chromedriver、mesa gallium/LLVM 驱动与 ICU 数据等），保留核心编译与运行能力
 RUN printf '%s\n%s\n' "${APK_MIRROR%/}/v3.25/main" "${APK_MIRROR%/}/v3.25/community" > /etc/apk/repositories \
     && printf 'allow-scripts=node-pty,@deepseek-ai/dsh-subprocess-local,koffi,protobufjs\n' > /etc/npmrc \
     && apk add --no-cache \
@@ -97,16 +98,17 @@ RUN printf '%s\n%s\n' "${APK_MIRROR%/}/v3.25/main" "${APK_MIRROR%/}/v3.25/commun
        rust cargo rustfmt rust-clippy go openjdk25-jdk maven \
        python3 py3-pip py3-pytest python3-dev uv linux-headers build-base \
        cmake ninja pkgconf gettext patch git git-lfs \
-       curl wget nano jq vim ripgrep fd less file procps-ng htop tmux tree \
+       curl wget nano jq ripgrep fd less file procps-ng htop tmux tree \
        coreutils findutils grep sed gawk diffutils xz zstd unzip zip \
        ca-certificates openssl bash bash-completion tzdata iproute2 bind-tools iputils netcat-openbsd socat \
-       xvfb xvfb-run xauth chromium chromium-chromedriver mesa-gbm mesa-egl nss alsa-lib cups-libs libxkbcommon \
+       xvfb xvfb-run xauth chromium mesa-gbm nss alsa-lib cups-libs libxkbcommon \
        fontconfig font-noto-emoji font-dejavu font-liberation font-wqy-zenhei \
        tini gcompat ${EXTRA_APK_PACKAGES} \
     && ln -sfn "$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")" /usr/lib/jvm/default-jvm \
     && rm -rf "$(readlink -f /usr/lib/jvm/default-jvm)/jmods" \
        /usr/lib/python3.14/config-*/libpython3.14.a \
-       /usr/bin/lto-dump /usr/share/doc /usr/share/man /usr/share/info /usr/share/vim/vim*/doc \
+       /usr/bin/lto-dump /usr/share/doc /usr/share/man /usr/share/info \
+       /usr/share/icu /usr/lib/dri /usr/lib/libgallium-*.so \
     && git config --system --add safe.directory '*' \
     && git config --system core.quotepath false \
     && fc-cache -f \
@@ -132,9 +134,9 @@ RUN node -e "import('node-pty').then(m=>{const pty=m.default||m;const p=pty.spaw
     && sh /usr/local/bin/fix-musl-binaries.sh /app/preset-dsh \
     && sh /usr/local/bin/fix-musl-binaries.sh /app/seed
 
-# 工具链与 node-pty 探测放在最终依赖就绪之后执行，确保 PTY 自检真实生效
+# 工具链与 node-pty 探测放在最终依赖就绪之后执行，确保 PTY 自检真实生效；清理动作与自检放在同一 RUN 内避免额外层残留
 COPY scripts/verify-env.sh /tmp/verify-env.sh
-RUN bash /tmp/verify-env.sh && rm -f /tmp/verify-env.sh && rm -rf /root/.cache /root/.npm
+RUN bash /tmp/verify-env.sh && rm -f /tmp/verify-env.sh && (rm -rf /root/.cache /root/.npm /root/.config /root/.local /root/.mnemon /tmp/* /tmp/.[!.]* /var/cache/* 2>/dev/null || true)
 
 COPY --from=web-builder /build/dist/server/server.js /app/server.js
 COPY --from=web-builder /build/dist/public /app/public
@@ -144,7 +146,7 @@ RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 # 构建期自检：种子启动验证（用 /app/preset-dsh 副本）与入口挂载覆盖自愈 + /root 持久化验证
 COPY scripts/verify-dsh-boot.mjs /tmp/verify-dsh-boot.mjs
 RUN DSH_BIN="/app/preset-dsh/$(cat /app/version)/lib/node_modules/@deepseek-ai/dsh/lib/bin.js" DSH_SEED_DIR=/app/seed VERIFY_PORT=39179 node /tmp/verify-dsh-boot.mjs \
-    && rm -f /tmp/verify-dsh-boot.mjs && rm -rf /root/.cache /root/.npm
+    && rm -f /tmp/verify-dsh-boot.mjs && (rm -rf /root/.cache /root/.npm /root/.config /root/.local /root/.mnemon /tmp/* /tmp/.[!.]* 2>/dev/null || true)
 
 COPY scripts/verify-entrypoint.sh /tmp/verify-entrypoint.sh
 RUN sh /tmp/verify-entrypoint.sh && rm -f /tmp/verify-entrypoint.sh

@@ -12,7 +12,7 @@ import { paths, isSafeSegment } from './paths';
 import { listPluginsForHome, installPluginOnHome, removePluginsOnHome, setToggleBundles, writeBundles, getBundles, readManifest, applyStrategyOnHome, approveBuildScripts, setExemption, getProtectedBundleNames, type InstallOutcome } from './plugins';
 import { findCompatiblePluginVersion } from './registry';
 import { createTask, finishTask, appendTaskLog, acquireEnvLock, releaseEnvLock, lockedEnvIds, type Task } from './tasks';
-import { presetVersion, dshEntryJs, hasDshProgram, envHome, profileDirOf, cloneHome, applyTemplateHome, allocateEnvId, writeEnvMeta, deleteEnvMeta, installProgramInto, invalidateSizeCache, cachedDirSize, moveEnvToBackup, copyEnvToBackup, moveDir, ensurePresetProgram } from './versions';
+import { presetVersion, dshEntryJs, hasDshProgram, envHome, profileDirOf, cloneHome, applyTemplateHome, allocateEnvId, writeEnvMeta, deleteEnvMeta, installProgramInto, invalidateSizeCache, cachedDirSize, moveEnvToBackup, copyEnvToBackup, moveDir, ensurePresetProgram, migrateDataLayout } from './versions';
 
 // 局部变量 runtimeFallback 用于当前步骤处理
 let runtimeFallback: { from: string; to: string } | null = null;
@@ -26,12 +26,18 @@ export const getRuntimeFallback = () => {
 /** ensureDefaultEnvironment 函数的业务处理逻辑。
  */
 export const ensureDefaultEnvironment = (): void => {
+  // 先把旧数据卷中的分散目录迁移到统一布局，再执行自愈与默认环境初始化
+  /** migrateDataLayout 字段配置 */
+  migrateDataLayout();
   // 启动时自愈被外部挂载卷遮盖而缺失的预装程序目录
   /** ensurePresetProgram 字段配置 */
   ensurePresetProgram();
   fs.mkdirSync(paths.dataDir, { recursive: true });
   fs.mkdirSync(paths.envsDir, { recursive: true });
   fs.mkdirSync(paths.backupsDir, { recursive: true });
+  fs.mkdirSync(paths.toolBackupsDir, { recursive: true });
+  fs.mkdirSync(paths.cacheDir, { recursive: true });
+  fs.mkdirSync(paths.logsDir, { recursive: true });
   /** ensurePasswordInitialized 字段配置 */
   ensurePasswordInitialized();
   // 当前应用配置快照对象，供后续处理使用

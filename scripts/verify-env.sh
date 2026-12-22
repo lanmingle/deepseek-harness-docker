@@ -76,9 +76,8 @@ cargo --version >/dev/null
 rustfmt --version >/dev/null
 cargo clippy --version >/dev/null
 
-echo "=== [8/8] 内置浏览器 Chromium / chromedriver / 中文字体 ==="
+echo "=== [8/8] 内置浏览器 Chromium / 中文字体 ==="
 chromium --version >/dev/null
-chromedriver --version >/dev/null
 timeout 40 /usr/local/bin/chromium --headless --disable-gpu --no-sandbox --disable-dev-shm-usage --screenshot="$CHECK_DIR/cn.png" "data:text/html;charset=utf-8,<html><body style='font-size:40px'>中文渲染测试 OK</body></html>" >/dev/null 2>&1
 test -s "$CHECK_DIR/cn.png"
 [ "$(stat -c%s "$CHECK_DIR/cn.png")" -gt 2000 ]

@@ -61,6 +61,33 @@ describe('tool-configs custom CRUD', () => {
   });
 
   /** it 字段配置 */
+  it('内置 pip 档案自动识别 .pip/pip.conf 候选路径', () => {
+    // 局部变量 oldHome 用于当前步骤处理
+    const oldHome = process.env.HOME;
+    process.env.HOME = tmp;
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try {
+      fs.mkdirSync(path.join(tmp, '.pip'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, '.pip', 'pip.conf'), '[global]\n', 'utf8');
+      // 局部变量 resolved 用于当前步骤处理
+      const resolved = resolveProfileKey('pip-conf');
+      /** expect 字段配置 */
+      expect(resolved.def.path).toBe(path.join(tmp, '.pip', 'pip.conf'));
+    // 无论是否发生异常都执行收尾清理逻辑
+    } finally {
+      // 条件满足时执行对应分支处理
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (oldHome === undefined) {
+        delete process.env.HOME;
+      }
+      else {
+        process.env.HOME = oldHome;
+      }
+    }
+  });
+
+  /** it 字段配置 */
   it('保存软链配置文件时写入真实目标并保留软链', () => {
     // 目标真实文件与指向它的软链路径
     const realFile = path.join(tmp, 'real-gitconfig');

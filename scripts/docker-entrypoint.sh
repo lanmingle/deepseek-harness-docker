@@ -6,7 +6,8 @@ APP_DIR="${APP_DIR:-/app}"
 DSH_INSTALL_DIR="${DSH_INSTALL_DIR:-/usr/local/opt/dsh}"
 HOME_DIR="${HOME:-/root}"
 
-mkdir -p "$DATA_DIR" "$DATA_DIR/envs" "$DATA_DIR/backups" "$DATA_DIR/home" "$DSH_INSTALL_DIR" /work
+mkdir -p "$DATA_DIR" "$DATA_DIR/envs" "$DATA_DIR/backups/envs" "$DATA_DIR/backups/tool-configs" \
+  "$DATA_DIR/cache" "$DATA_DIR/logs" "$DATA_DIR/home" "$DSH_INSTALL_DIR" /work
 
 # 挂载卷或宿主目录覆盖 /usr/local/opt/dsh 时，自动从镜像内置预装目录补齐预装版本
 PRESET_VER="$(cat "$APP_DIR/version" 2>/dev/null | tr -d ' \r\n' || true)"

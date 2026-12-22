@@ -382,6 +382,10 @@ const server = http.createServer((req, res) => {
   });
 });
 
+// 提高空闲长连接保活窗口，避免同步长任务阻塞事件循环期间连接被过早关闭
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 70000;
+
 server.on('upgrade', (req, socket, head) => {
   // 局部变量 pathname 用于当前步骤处理
   let pathname = '/';

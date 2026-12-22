@@ -6,7 +6,7 @@ import path from 'node:path';
 import { describe, it, expect, beforeEach, afterEach } from '@rstest/core';
 
 import { getConfig, reloadConfig } from '../src/server/config';
-import { envHome, profileDirOf, cloneHome, writeEnvMeta, dshBinPath, listPrograms, removePrograms, moveEnvToBackup, listBackups, removeBackups, allocateEnvId, dirSizeBytes, hasDshProgram } from '../src/server/versions';
+import { envHome, profileDirOf, cloneHome, writeEnvMeta, dshBinPath, listPrograms, removePrograms, moveEnvToBackup, listBackups, removeBackups, allocateEnvId, dirSizeBytes, hasDshProgram, migrateDataLayout } from '../src/server/versions';
 
 // 局部变量 root 用于当前步骤处理
 let root: string;
@@ -163,6 +163,30 @@ describe('versions & programs', () => {
     expect(r.failed.length).toBe(1);
     /** expect 字段配置 */
     expect(fs.existsSync(dshBinPath('0.3.0-rc.4'))).toBe(true);
+  });
+
+  /** it 字段配置 */
+  it('migrateDataLayout 迁移旧版日志、环境备份与工具配置备份目录', () => {
+    // 局部变量 dataDir 用于当前步骤处理
+    const dataDir = process.env.DATA_DIR!;
+    fs.writeFileSync(path.join(dataDir, 'dsh.log'), 'old-log', 'utf8');
+    fs.mkdirSync(path.join(dataDir, 'config-backups', 'npm-user'), { recursive: true });
+    fs.writeFileSync(path.join(dataDir, 'config-backups', 'npm-user', 'a.bak'), 'bak', 'utf8');
+    fs.mkdirSync(path.join(dataDir, 'backups', 'old-env'), { recursive: true });
+    fs.writeFileSync(path.join(dataDir, 'backups', 'old-env', 'x.txt'), 'x', 'utf8');
+    fs.writeFileSync(path.join(dataDir, 'backups', 'old-env.json'), '{}', 'utf8');
+    /** migrateDataLayout 字段配置 */
+    migrateDataLayout();
+    /** expect 字段配置 */
+    expect(fs.readFileSync(path.join(dataDir, 'logs', 'dsh.log'), 'utf8')).toBe('old-log');
+    /** expect 字段配置 */
+    expect(fs.existsSync(path.join(dataDir, 'backups', 'tool-configs', 'npm-user', 'a.bak'))).toBe(true);
+    /** expect 字段配置 */
+    expect(fs.existsSync(path.join(dataDir, 'backups', 'envs', 'old-env', 'x.txt'))).toBe(true);
+    /** expect 字段配置 */
+    expect(fs.existsSync(path.join(dataDir, 'backups', 'envs', 'old-env.json'))).toBe(true);
+    /** expect 字段配置 */
+    expect(fs.existsSync(path.join(dataDir, 'config-backups'))).toBe(false);
   });
 
   /** it 字段配置 */
