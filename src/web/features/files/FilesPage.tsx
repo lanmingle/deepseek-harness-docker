@@ -20,11 +20,10 @@ import { FileEditorPanel } from './FileEditorPanel';
 import { TextFileDialog } from './TextFileDialog';
 
 /** 从完整路径中提取文件名部分用于标签显示。
- * @param fullPath fullPath 入参
- * @returns 处理结果
+ * @param fullPath 完整文件路径
+ * @returns 路径末段名称，空路径时返回原值
  */
 const baseNameOf = (fullPath: string): string => {
-  // 当前语句或控制分支的作用说明
   const parts = fullPath.split('/').filter(Boolean);
   return parts[parts.length - 1] || fullPath;
 };
@@ -32,257 +31,146 @@ const baseNameOf = (fullPath: string): string => {
 /** 渲染双栏文件管理 FilesPage 组件。
  */
 export function FilesPage() {
-  // 当前语句或控制分支的作用说明
   const [dirPath, setDirPath] = useState('');
-  // 当前语句或控制分支的作用说明
   const [inputPath, setInputPath] = useState('');
-  // 当前语句或控制分支的作用说明
   const [data, setData] = useState<FileListPayload | null>(null);
-  // 当前语句或控制分支的作用说明
   const [treeRefresh, setTreeRefresh] = useState(0);
-  // 当前语句或控制分支的作用说明
   const [openTabs, setOpenTabs] = useState<string[]>([]);
-  // 当前语句或控制分支的作用说明
   const [activeTab, setActiveTab] = useState<string | null>(null);
-  // 当前语句或控制分支的作用说明
   const [dirtyMap, setDirtyMap] = useState<Record<string, boolean>>({});
-  // 当前语句或控制分支的作用说明
   const [editorRevisions, setEditorRevisions] = useState<Record<string, number>>({});
-  // 当前语句或控制分支的作用说明
   const [dialogFile, setDialogFile] = useState<string | null>(null);
-  // 当前语句或控制分支的作用说明
   const [formModal, setFormModal] = useState<{ kind: 'mkdir' | 'touch' | 'rename'; target?: FileEntry; title: string } | null>(null);
-  // 当前语句或控制分支的作用说明
   const [formValue, setFormValue] = useState('');
-  // 当前语句或控制分支的作用说明
   const fileInputRef = useRef<HTMLInputElement>(null);
-  // 当前语句或控制分支的作用说明
   const navigate = useNavigate();
-  // 当前语句或控制分支的作用说明
   const { lang } = useI18n();
-  // 当前语句或控制分支的作用说明
   const setPendingCwd = useFeedbackStore((s) => s.setPendingTerminalCwd);
 
-  // 当前语句或控制分支的作用说明
   const loadDir = useCallback(async (target: string): Promise<void> => {
-    // 当前语句或控制分支的作用说明
     try {
-      // 当前语句或控制分支的作用说明
       const r = await request<FileListPayload>(`/files/list?path=${encodeURIComponent(target)}`);
-      /** setData 字段配置 */
       setData(r);
-      /** setDirPath 字段配置 */
       setDirPath(r.path);
-      /** setInputPath 字段配置 */
       setInputPath(r.path);
-    // 当前语句或控制分支的作用说明
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   }, []);
 
-  /** useEffect 字段配置 */
   useEffect(() => { void loadDir(''); }, [loadDir]);
 
-  /** openEditorTab 处理逻辑。
-   * @param filePath 文件绝对路径
-   */
   const openEditorTab = (filePath: string): void => {
-    /** setOpenTabs 字段配置 */
     setOpenTabs((prev) => (prev.includes(filePath) ? prev : [...prev, filePath]));
-    /** setActiveTab 字段配置 */
     setActiveTab(filePath);
   };
 
-  /** removeEditorTab 处理逻辑。
-   * @param filePath 文件绝对路径
-   */
   const removeEditorTab = (filePath: string): void => {
-    /** setOpenTabs 字段配置 */
     setOpenTabs((prev) => {
-      // 当前语句或控制分支的作用说明
       const next = prev.filter((p) => p !== filePath);
-      /** if  字段配置 */
       if (activeTab === filePath) {
-        /** setActiveTab 字段配置 */
         setActiveTab(next.length ? next[next.length - 1] : null);
       }
       return next;
     });
-    /** setDirtyMap 字段配置 */
     setDirtyMap((prev) => {
-      // 当前语句或控制分支的作用说明
       const next = { ...prev };
       delete next[filePath];
       return next;
     });
   };
 
-  /** closeEditorTab 处理逻辑。
-   * @param filePath 文件绝对路径
-   * @returns 处理结果
-   */
   const closeEditorTab = async (filePath: string): Promise<void> => {
     // 存在未保存修改时先确认，避免静默丢失内容
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (dirtyMap[filePath]) {
-      // 局部变量 ok 用于当前步骤处理
       const ok = await confirmAction({ title: '关闭未保存文件', message: `「${baseNameOf(filePath)}」存在未保存修改，确认放弃修改并关闭？`, danger: true });
-      // 条件满足时执行对应分支处理
-      // 控制分支处理说明
-      /** if  字段配置 */
       if (!ok) {
         return;
       }
     }
-    /** removeEditorTab 字段配置 */
     removeEditorTab(filePath);
   };
 
-  /** handleOpenForm 处理逻辑。
-   * @param kind kind 入参
-   * @param target target 入参
-   */
   const handleOpenForm = (kind: 'mkdir' | 'touch' | 'rename', target?: FileEntry): void => {
-    // 当前语句或控制分支的作用说明
     const titleMap = { mkdir: '新建目录', touch: '新建文件', rename: '重命名或移动' };
-    /** setFormModal 字段配置 */
     setFormModal({ kind, target, title: titleMap[kind] });
-    /** setFormValue 字段配置 */
     setFormValue(kind === 'rename' && target ? target.name : '');
   };
 
-  /** handleSubmitForm 处理逻辑。
-   * @returns 处理结果
-   */
   const handleSubmitForm = async (): Promise<void> => {
-    /** if  字段配置 */
     if (!formModal || !data) {
       return;
     }
-    // 当前语句或控制分支的作用说明
     try {
-      /** if  字段配置 */
       if (formModal.kind === 'mkdir') {
         await request('/files/mkdir', { method: 'POST', body: { path: data.path, name: formValue.trim() } });
-      // 当前语句或控制分支的作用说明
       } else if (formModal.kind === 'touch') {
-        // 当前语句或控制分支的作用说明
         const full = `${data.path.replace(/\/$/, '')}/${formValue.trim().replace(/^\/+/, '')}`;
         await request('/files/write', { method: 'PUT', body: { path: full, content: '', onlyNew: true } });
-      // 当前语句或控制分支的作用说明
       } else if (formModal.kind === 'rename' && formModal.target) {
-        // 当前语句或控制分支的作用说明
         const base = formModal.target.path.slice(0, formModal.target.path.length - formModal.target.name.length).replace(/\/$/, '');
-        // 当前语句或控制分支的作用说明
         const to = formValue.trim().startsWith('/') ? formValue.trim() : `${base}/${formValue.trim()}`;
         await request('/files/rename', { method: 'POST', body: { from: formModal.target.path, to } });
       }
-      /** showToast 字段配置 */
       showToast('操作完成', 'success');
-      /** setFormModal 字段配置 */
       setFormModal(null);
-      /** setTreeRefresh 字段配置 */
       setTreeRefresh((n) => n + 1);
       await loadDir(data.path);
-    // 当前语句或控制分支的作用说明
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
-  /** handleDelete 处理逻辑。
-   * @param entry entry 入参
-   * @returns 处理结果
-   */
   const handleDelete = async (entry: FileEntry): Promise<void> => {
-    // 当前语句或控制分支的作用说明
     const ok = await confirmAction({ title: '删除确认', message: `确认删除${entry.isDir ? '文件夹' : '文件'}「${entry.name}」？此操作不可恢复。`, danger: true });
-    /** if  字段配置 */
     if (!ok) {
       return;
     }
-    // 当前语句或控制分支的作用说明
     try {
-      // 局部变量 r 用于当前步骤处理
       const r = await request<{ ok: boolean; failed?: { path: string; reason: string }[] }>('/files/delete', { method: 'POST', body: { paths: [entry.path] } });
       // 后端业务失败时以 HTTP 200 返回 ok=false，需要显式检查并提示真实原因
-      // 条件满足时执行对应分支处理
-      // 控制分支处理说明
-      /** if  字段配置 */
       if (!r.ok) {
-        /** showToast 字段配置 */
         showToast(r.failed?.[0]?.reason || '删除失败', 'error');
         return;
       }
-      /** showToast 字段配置 */
       showToast('已删除', 'success');
-      /** removeEditorTab 字段配置 */
       removeEditorTab(entry.path);
-      /** setTreeRefresh 字段配置 */
       setTreeRefresh((n) => n + 1);
-      /** if  字段配置 */
       if (data) {
         await loadDir(data.path);
       }
-    // 当前语句或控制分支的作用说明
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
-  /** handleUpload 处理逻辑。
-   * @param files files 入参
-   * @returns 处理结果
-   */
   const handleUpload = async (files: FileList | null): Promise<void> => {
-    /** if  字段配置 */
     if (!files || !files.length || !data) {
       return;
     }
-    // 当前语句或控制分支的作用说明
     const form = new FormData();
     form.append('dir', data.path);
     Array.from(files).forEach((f) => form.append('files', f, f.name));
-    // 当前语句或控制分支的作用说明
     try {
-      // 当前语句或控制分支的作用说明
       const r = await request<{ written: string[] }>('/files/upload', { form });
-      /** showToast 字段配置 */
       showToast(`已上传 ${r.written.length} 个文件`, 'success');
       await loadDir(data.path);
-    // 当前语句或控制分支的作用说明
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
-    // 当前语句或控制分支的作用说明
     } finally {
-      /** if  字段配置 */
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
     }
   };
 
-  /** handleOpenTerminal 处理逻辑。
-   * @param targetDir targetDir 入参
-   */
   const handleOpenTerminal = (targetDir: string): void => {
-    /** setPendingCwd 字段配置 */
     setPendingCwd(targetDir);
-    /** navigate 字段配置 */
     navigate(ROUTES.terminal);
   };
 
-  // 当前语句或控制分支的作用说明
   const crumbs = dirPath.split('/').filter(Boolean);
 
-  /** return  字段配置 */
   return (
     <div className="flex flex-col lg:flex-row gap-4 items-start">
       <Card className="w-full lg:w-72 shrink-0 lg:!mb-0" title="目录导航" actions={<span className="text-[11px] text-slate-400">点击箭头展开子目录</span>}>
@@ -312,7 +200,6 @@ export function FilesPage() {
           <div className="flex flex-wrap items-center gap-1 text-xs text-slate-600 mb-3 px-2.5 py-2 bg-slate-50 rounded-lg font-mono">
             <button type="button" className="text-blue-600 hover:underline cursor-pointer" onClick={() => void loadDir('/')}>根目录</button>
             {crumbs.map((c, idx) => {
-              // 当前语句或控制分支的作用说明
               const target = '/' + crumbs.slice(0, idx + 1).join('/');
               return <span key={target}>/ <button type="button" className="text-blue-600 hover:underline cursor-pointer" onClick={() => void loadDir(target)}>{c}</button></span>;
             })}
@@ -339,7 +226,6 @@ export function FilesPage() {
                         </button>
                       ) : (
                         <button type="button" className="text-slate-800 hover:text-blue-600 cursor-pointer flex items-center gap-1.5 text-left" onClick={() => { if (entry.editable) {
-                          /** openEditorTab 字段配置 */
                           openEditorTab(entry.path);
                         } }}>
                           <span>📄</span><span>{entry.name}</span>{entry.isSymlink && <span className="text-xs text-slate-400">↗</span>}
@@ -406,14 +292,9 @@ export function FilesPage() {
       </Modal>
       <TextFileDialog filePath={dialogFile} onClose={() => setDialogFile(null)} onSaved={async () => {
         // 弹窗保存后递增内联面板版本号，使其重新读取磁盘内容保持两处一致
-        // 条件满足时执行对应分支处理
-        // 控制分支处理说明
-        /** if  字段配置 */
         if (dialogFile) {
-          /** setEditorRevisions 字段配置 */
           setEditorRevisions((prev) => ({ ...prev, [dialogFile]: (prev[dialogFile] || 0) + 1 }));
         }
-        /** if  字段配置 */
         if (data) {
           await loadDir(data.path);
         }

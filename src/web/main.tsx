@@ -9,11 +9,8 @@ import { ErrorBoundary } from '@/shared/components/ui/ErrorBoundary';
 
 import { AppRouter } from './router';
 
-// 局部变量 container 用于当前步骤处理
 const container = document.getElementById('root');
-// 条件满足时执行对应分支处理
 if (container) {
-  /** createRoot 字段配置 */
   createRoot(container).render(
     <StrictMode>
       <ErrorBoundary>

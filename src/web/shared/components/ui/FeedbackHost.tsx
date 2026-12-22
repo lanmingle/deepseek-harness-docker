@@ -4,34 +4,19 @@ import { useFeedbackStore } from '@/stores/feedbackStore';
 
 import { Button } from './Button';
 
-/** FeedbackHost 处理逻辑。
- */
 export function FeedbackHost() {
-  // 局部变量 toasts 用于当前步骤处理
   const toasts = useFeedbackStore((s) => s.toasts);
-  // 局部变量 confirm 用于当前步骤处理
   const confirm = useFeedbackStore((s) => s.confirm);
-  // 局部变量 dismissToast 用于当前步骤处理
   const dismissToast = useFeedbackStore((s) => s.dismissToast);
-  // 局部变量 answerConfirm 用于当前步骤处理
   const answerConfirm = useFeedbackStore((s) => s.answerConfirm);
-  // 待处理的值，供后续处理使用
   const { t } = useI18n();
 
-  // 局部变量 toneBg 用于当前步骤处理
   const toneBg: Record<string, string> = {
-    // 配置对象字段项
-    /** info 字段配置 */
     info: 'bg-slate-800 text-white',
-    // 配置对象字段项
-    /** success 字段配置 */
     success: 'bg-green-600 text-white',
-    // 配置对象字段项
-    /** error 字段配置 */
     error: 'bg-red-600 text-white',
   };
 
-  /** return  字段配置 */
   return (
     <>
       <div className="fixed top-4 right-4 z-[80] flex flex-col gap-2 max-w-md pointer-events-none">

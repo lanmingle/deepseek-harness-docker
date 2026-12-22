@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# 构建期环境自检：验证六大语言工具链、node-pty、Chromium 中文渲染、kubectl 与 Helm
 set -euo pipefail
 
 CHECK_DIR="$(mktemp -d /tmp/env-check-XXXXXX)"

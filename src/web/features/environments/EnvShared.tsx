@@ -3,33 +3,17 @@
 import { Badge } from '@/shared/components/ui/Badge';
 import type { EnvInfo, ProgramInfo } from '@/shared/types';
 
-/** handle 函数的业务处理逻辑。
- */
 export interface EnvListProps {
-  /** handle 函数的业务处理逻辑。
-   */
   programs: ProgramInfo[];
-  /** handle 函数的业务处理逻辑。
-   */
   envs: EnvInfo[];
 }
 
-/** handle 函数的业务处理逻辑。
- */
 export interface StrategyOption {
-  /** handle 函数的业务处理逻辑。
-   */
   value: 'disable' | 'replace' | 'keep' | 'exempt';
-  /** handle 函数的业务处理逻辑。
-   */
   label: string;
-  /** handle 函数的业务处理逻辑。
-   */
   desc: string;
 }
 
-/** STRATEGY_OPTIONS 函数的业务处理逻辑。
- */
 export const STRATEGY_OPTIONS: StrategyOption[] = [
   { value: 'disable', label: '自动停用不兼容插件（推荐）', desc: '从启用列表移除并保留插件包与配置，确保新版本正常启动' },
   { value: 'replace', label: '更换为兼容版本', desc: '为不兼容插件安装适配目标 DSH 的最新兼容版本，无法匹配时自动停用' },
@@ -37,33 +21,19 @@ export const STRATEGY_OPTIONS: StrategyOption[] = [
   { value: 'keep', label: '保持不变', desc: '保留原插件配置，由 DSH 启动时自行检查' },
 ];
 
-// 配置对象字段项
 interface PreflightData {
-  // 配置对象字段项
-  /** targetDshVersion 字段说明 */
   targetDshVersion: string;
-  // 配置对象字段项
-  /** summary 字段说明 */
   summary: { total: number; compatible: number; incompatible: number; unknown: number };
-  // 配置对象字段项
-  /** items 字段说明 */
   items: { name: string; version: string; compat: string; requirement: string }[];
 }
 
-/** 执行对应的处理逻辑。
- */
 export interface PreflightTableProps {
   /** 预检结果数据 */
   data: PreflightData;
 }
 
-/** PreflightTable 处理逻辑。
- * @param props 组件 Props 属性对象
- */
 export function PreflightTable(props: PreflightTableProps) {
-  // 局部变量 s 用于当前步骤处理
   const s = props.data.summary;
-  /** return  字段配置 */
   return (
     <div className="mt-3">
       <div className="p-2.5 rounded-lg bg-blue-50 text-blue-800 text-xs mb-2">

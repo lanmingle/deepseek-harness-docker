@@ -12,13 +12,8 @@ import type { ToolProfileDetail, ToolProfileMeta } from '@/shared/types';
 import { formatBytes, formatTime } from '@/shared/utils/format';
 import { confirmAction, showToast } from '@/stores/feedbackStore';
 
-// 局部变量 MAVEN_ALIYUN_TEMPLATE 用于当前步骤处理
 const MAVEN_ALIYUN_TEMPLATE = `<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
-  // 配置对象字段项
-  /** xmlns 字段配置 */
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-  // 配置对象字段项
-  /** xsi 字段配置 */
   xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 https://maven.apache.org/xsd/settings-1.0.0.xsd">
   <mirrors>
     <mirror>
@@ -31,12 +26,8 @@ const MAVEN_ALIYUN_TEMPLATE = `<settings xmlns="http://maven.apache.org/SETTINGS
 </settings>
 `;
 
-// 局部变量 NPM_SAMPLE_TEMPLATE 用于当前步骤处理
 const NPM_SAMPLE_TEMPLATE = 'registry=https://registry.npmmirror.com\n';
 
-/** 渲染 ProfileBackupsModal 对应的 React 界面组件。
- * @param props 组件 Props 属性对象
- */
 interface ProfileBackupsModalProps {
   /** 当前工具配置档案标识 */
   profileKey: string;
@@ -50,37 +41,23 @@ interface ProfileBackupsModalProps {
   onRestored: () => Promise<void>;
 }
 
-/** ProfileBackupsModal 处理逻辑。
- * @param props 组件 Props 属性对象
- */
 function ProfileBackupsModal(props: ProfileBackupsModalProps) {
-  // 待处理的值，供后续处理使用
   const [items, setItems] = useState<{ fileName: string; size: number; createdAt: string }[]>([]);
-  // 待处理的值，供后续处理使用
   const { lang } = useI18n();
-  // 待处理的值，供后续处理使用
   const { profileKey, open, onClose, onRestored } = props;
 
-  // 局部变量 load 用于当前步骤处理
   const load = useCallback(async (): Promise<void> => {
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!profileKey) {
       return;
     }
-    // 调用返回的结果对象，供后续处理使用
     const r = await request<{ items: { fileName: string; size: number; createdAt: string }[] }>(`/tool-configs/backups/${encodeURIComponent(profileKey)}`);
-    /** setItems 字段配置 */
     setItems(r.items || []);
   }, [profileKey]);
 
-  /** useEffect 字段配置 */
   useEffect(() => { if (open) {
     void load();
   } }, [open, load]);
 
-  /** return  字段配置 */
   return (
     <Modal open={open} title="历史备份" onClose={onClose} maxWidth={700} footer={<ModalFooter onCancel={onClose} onConfirm={onClose} confirmText="关闭" />}>
       <p className="text-xs text-slate-500 mb-3">每次保存配置前自动保留最近 10 份历史备份。</p>
@@ -90,18 +67,12 @@ function ProfileBackupsModal(props: ProfileBackupsModalProps) {
             <div><code>{b.fileName}</code> <span className="text-slate-500">({formatBytes(b.size)} · {formatTime(b.createdAt, lang)})</span></div>
             <div className="flex gap-1.5">
               <Button size="sm" variant="primary" onClick={async () => {
-                // 局部变量 ok 用于当前步骤处理
                 const ok = await confirmAction({ title: '恢复备份', message: `使用备份 ${b.fileName} 覆盖当前配置？当前内容会先自动备份一次。` });
-                // 条件满足时执行对应分支处理
-                // 控制分支处理说明
-                /** if  字段配置 */
                 if (!ok) {
                   return;
                 }
                 await request(`/tool-configs/restore/${encodeURIComponent(profileKey)}`, { method: 'POST', body: { fileName: b.fileName } });
-                /** showToast 字段配置 */
                 showToast('已恢复所选备份', 'success');
-                /** onClose 字段配置 */
                 onClose();
                 await onRestored();
               }}>恢复</Button>
@@ -118,70 +89,44 @@ function ProfileBackupsModal(props: ProfileBackupsModalProps) {
   );
 }
 
-/** SshKeyManagerPanel 函数的业务处理逻辑。
- * @param props 组件 Props 属性对象
- */
 /** 打开 SSH 配置编辑器回调类型 */
 type OpenSshConfigHandler = (key: string) => void;
 
-// 当前语句或控制分支的作用说明
 interface SshKeyManagerPanelProps {
   /** 切换到 SSH 配置档案的回调 */
   onOpenSshConfig: OpenSshConfigHandler;
 }
 
-/** SshKeyManagerPanel 处理逻辑。
- * @param props 组件 Props 属性对象
- */
 function SshKeyManagerPanel(props: SshKeyManagerPanelProps) {
-  // 待处理的值，供后续处理使用
   const [detail, setDetail] = useState<ToolProfileDetail | null>(null);
 
-  // 局部变量 load 用于当前步骤处理
   const load = useCallback(async (): Promise<void> => {
-    // 调用返回的结果对象，供后续处理使用
     const r = await request<ToolProfileDetail>('/tool-configs/detail/ssh-authorized');
-    /** setDetail 字段配置 */
     setDetail(r);
   }, []);
 
-  /** useEffect 字段配置 */
   useEffect(() => { void load(); }, [load]);
 
-  // 待处理的值，供后续处理使用
   const [newPub, setNewPub] = useState('');
 
-  /** copyText 函数的业务处理逻辑。
-   * @param text 文本字符串
-   * @returns 处理结果
-   */
   const copyText = async (text: string): Promise<void> => {
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
       await navigator.clipboard.writeText(text);
-      /** showToast 字段配置 */
       showToast('公钥已复制到剪贴板', 'success');
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch {
-      /** showToast 字段配置 */
       showToast('浏览器剪贴板不可用，请手动选中复制文本', 'error');
     }
   };
 
-  /** return  字段配置 */
   return (
     <>
       <Card title="SSH 密钥与公钥" actions={<>
         <Button size="sm" onClick={() => props.onOpenSshConfig('ssh-config')}>编辑 SSH 配置</Button>
         <Button size="sm" variant="primary" onClick={async () => {
-          // 尝试执行下方操作，异常时交由捕获块处理
           try {
-            // 调用返回的结果对象，供后续处理使用
             const r = await request<{ publicKey: string; fingerprint: string }>('/tool-configs/ssh/generate-key', { method: 'POST', body: { comment: `dsh-${Date.now()}` } });
-            /** showToast 字段配置 */
             showToast(`已生成新密钥对：${r.fingerprint}`, 'success');
             await load();
-          // 捕获上方操作抛出的异常并执行恢复或错误处理
           } catch (e: unknown) { showToast(e instanceof Error ? e.message : String(e), 'error'); }
         }}>生成 ED25519 密钥对</Button>
       </>}>
@@ -195,7 +140,6 @@ function SshKeyManagerPanel(props: SshKeyManagerPanelProps) {
                   <Button size="sm" onClick={() => copyText(k.publicKey)}>复制公钥</Button>
                   <Button size="sm" variant="primary" onClick={async () => {
                     await request('/tool-configs/ssh/authorized-keys', { method: 'POST', body: { publicKey: k.publicKey } });
-                    /** showToast 字段配置 */
                     showToast('已加入 authorized_keys', 'success');
                     await load();
                   }}>加入 authorized_keys</Button>
@@ -225,21 +169,14 @@ function SshKeyManagerPanel(props: SshKeyManagerPanelProps) {
         <div className="flex gap-2">
           <Input placeholder="粘贴公钥内容（ssh-ed25519 或 ssh-rsa）" value={newPub} onChange={(e) => setNewPub(e.target.value)} />
           <Button variant="primary" onClick={async () => {
-            // 条件满足时执行对应分支处理
-            // 控制分支处理说明
-            /** if  字段配置 */
             if (!newPub.trim()) {
               return;
             }
-            // 尝试执行下方操作，异常时交由捕获块处理
             try {
               await request('/tool-configs/ssh/authorized-keys', { method: 'POST', body: { publicKey: newPub.trim() } });
-              /** setNewPub 字段配置 */
               setNewPub('');
-              /** showToast 字段配置 */
               showToast('已添加授权公钥', 'success');
               await load();
-            // 捕获上方操作抛出的异常并执行恢复或错误处理
             } catch (e: unknown) { showToast(e instanceof Error ? e.message : String(e), 'error'); }
           }}>添加授权公钥</Button>
         </div>
@@ -248,129 +185,73 @@ function SshKeyManagerPanel(props: SshKeyManagerPanelProps) {
   );
 }
 
-/** 渲染 ToolConfigsPage 对应的 React 界面组件。
- */
 export function ToolConfigsPage() {
-  // 待处理的值，供后续处理使用
   const [tab, setTab] = useState<'builtin' | 'ssh' | 'custom'>('builtin');
-  // 待处理的值，供后续处理使用
   const [builtins, setBuiltins] = useState<ToolProfileMeta[]>([]);
-  // 待处理的值，供后续处理使用
   const [customList, setCustomList] = useState<ToolProfileMeta[]>([]);
-  // 待处理的值，供后续处理使用
   const [selectedKey, setSelectedKey] = useState('maven-settings');
-  // 待处理的值，供后续处理使用
   const [detail, setDetail] = useState<ToolProfileDetail | null>(null);
-  // 待处理的值，供后续处理使用
   const [content, setContent] = useState('');
-  // 待处理的值，供后续处理使用
   const [backupsOpen, setBackupsOpen] = useState(false);
-  // 待处理的值，供后续处理使用
   const [customDialog, setCustomDialog] = useState<{ open: boolean; id?: string; name: string; path: string; note: string }>({ open: false, name: '', path: '', note: '' });
 
-  // 局部变量 loadLists 用于当前步骤处理
   const loadLists = useCallback(async (): Promise<void> => {
-    // 调用返回的结果对象，供后续处理使用
     const r = await request<{ builtins: ToolProfileMeta[]; custom: ToolProfileMeta[] }>('/tool-configs');
-    /** setBuiltins 字段配置 */
     setBuiltins(r.builtins || []);
-    /** setCustomList 字段配置 */
     setCustomList(r.custom || []);
   }, []);
 
-  // 局部变量 loadDetail 用于当前步骤处理
   const loadDetail = useCallback(async (key: string): Promise<void> => {
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!key) {
       return;
     }
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 调用返回的结果对象，供后续处理使用
       const r = await request<ToolProfileDetail>(`/tool-configs/detail/${encodeURIComponent(key)}`);
-      /** setDetail 字段配置 */
       setDetail(r);
-      /** setContent 字段配置 */
       setContent(r.content || '');
-      /** setSelectedKey 字段配置 */
       setSelectedKey(key);
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   }, []);
 
-  /** useEffect 字段配置 */
   useEffect(() => { void loadLists(); void loadDetail('maven-settings'); }, [loadLists, loadDetail]);
 
-  /** handleSave 处理逻辑。
-   * @returns 处理结果
-   */
   const handleSave = async (): Promise<void> => {
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!detail) {
       return;
     }
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 调用返回的结果对象，供后续处理使用
       await request(`/tool-configs/save/${encodeURIComponent(detail.key)}`, { method: 'PUT', body: { content } });
-      /** showToast 字段配置 */
       showToast('配置已保存', 'success');
       await loadLists();
       await loadDetail(detail.key);
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
-  /** handleSaveCustomMeta 处理逻辑。
-   * @returns 处理结果
-   */
   const handleSaveCustomMeta = async (): Promise<void> => {
-    // 局部变量 paths 用于当前步骤处理
     const paths = customDialog.path.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!paths.length) {
-      /** showToast 字段配置 */
       showToast('请填写至少一个配置文件路径', 'error');
       return;
     }
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 局部变量 payload 用于当前步骤处理
       const payload = { name: customDialog.name, path: paths[0], paths, note: customDialog.note };
-      // 条件满足时执行对应分支处理
-      // 控制分支处理说明
-      /** if  字段配置 */
       if (customDialog.id) {
         await request(`/tool-configs/custom/${customDialog.id}`, { method: 'PATCH', body: payload });
-      // 上方条件不满足时执行备选分支处理
       } else {
         await request('/tool-configs/custom', { method: 'POST', body: payload });
       }
-      /** showToast 字段配置 */
       showToast('自定义配置项已保存', 'success');
-      /** setCustomDialog 字段配置 */
       setCustomDialog({ open: false, name: '', path: '', note: '' });
       await loadLists();
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
-  /** return  字段配置 */
   return (
     <div>
       <div className="flex flex-wrap gap-2 mb-4">
@@ -403,11 +284,7 @@ export function ToolConfigsPage() {
                       <Button size="sm" variant="primary" onClick={() => { setTab('builtin'); void loadDetail(c.key); }}>编辑</Button>
                       <Button size="sm" onClick={() => setCustomDialog({ open: true, id: c.id, name: c.name, path: ((c.candidates && c.candidates.length ? c.candidates : [c.path])).join('\n'), note: c.note || '' })}>编辑登记</Button>
                       <Button size="sm" variant="danger" onClick={async () => {
-                        // 局部变量 ok 用于当前步骤处理
                         const ok = await confirmAction({ title: '删除自定义配置登记', message: `确认移除「${c.name}」的登记记录？磁盘文件默认保留。`, danger: true });
-                        // 条件满足时执行对应分支处理
-                        // 控制分支处理说明
-                        /** if  字段配置 */
                         if (!ok) {
                           return;
                         }

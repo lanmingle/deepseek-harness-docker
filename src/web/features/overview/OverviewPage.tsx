@@ -16,93 +16,58 @@ import { useTaskStore } from '@/stores/taskStore';
 /** 渲染运行概览 OverviewPage 组件。
  */
 export function OverviewPage() {
-  // 当前语句或控制分支的作用说明
   const status = useSystemStore((s) => s.status);
-  // 当前语句或控制分支的作用说明
   const controlDsh = useSystemStore((s) => s.controlDsh);
-  // 当前语句或控制分支的作用说明
   const openTask = useTaskStore((s) => s.openTask);
-  // 当前语句或控制分支的作用说明
   const { t, lang } = useI18n();
-  // 当前语句或控制分支的作用说明
   const [mem, setMem] = useState<MemoryBreakdown | null>(null);
 
   // 每 6 秒拉取一次进程内存分解数据（Hook 放在条件返回之前保证顺序固定）
-  /** useEffect 字段配置 */
   useEffect(() => {
-    // 当前语句或控制分支的作用说明
     let cancelled = false;
-    /** load 处理逻辑。
-     * @returns 处理结果
-     */
     const load = async (): Promise<void> => {
-      // 当前语句或控制分支的作用说明
       try {
-        // 当前语句或控制分支的作用说明
         const r = await request<MemoryBreakdown>('/metrics/memory');
-        /** if  字段配置 */
         if (!cancelled) {
-          /** setMem 字段配置 */
           setMem(r);
         }
-      // 当前语句或控制分支的作用说明
       } catch {
         // 内存指标拉取失败时静默跳过本轮
       }
     };
     void load();
-    // 当前语句或控制分支的作用说明
     const timer = setInterval(() => {
       // 页面处于后台隐藏状态时跳过本轮采样，减少无效请求与 /proc 扫描
-      // 控制分支处理说明
-      /** if  字段配置 */
       if (document.visibilityState === 'visible') {
         void load();
       }
     }, 6000);
-    /** return  字段配置 */
     return () => { cancelled = true; clearInterval(timer); };
   }, []);
 
-  /** if  字段配置 */
   if (!status) {
     return <Card>{t('loading')}</Card>;
   }
 
-  // 当前语句或控制分支的作用说明
   const d = status.dsh;
-  // 当前语句或控制分支的作用说明
   const env = status.environments.find((e) => e.id === d.runningEnvId || e.isCurrent);
-  // 当前语句或控制分支的作用说明
   const fb = status.runtimeFallback;
 
-  /** handleControl 处理逻辑。
-   * @param action action 入参
-   * @returns 处理结果
-   */
   const handleControl = async (action: 'start' | 'stop' | 'restart'): Promise<void> => {
-    /** if  字段配置 */
     if (action === 'stop') {
-      // 当前语句或控制分支的作用说明
       const ok = await confirmAction({ title: t('stop'), message: '确认停止当前运行的 DSH 服务？停止期间访问工作台将显示启动提示页。', danger: true });
-      /** if  字段配置 */
       if (!ok) {
         return;
       }
     }
-    // 当前语句或控制分支的作用说明
     try {
       await controlDsh(action);
-      /** showToast 字段配置 */
       showToast(action === 'stop' ? '已提交停止请求' : '控制指令已提交', 'success');
-    // 当前语句或控制分支的作用说明
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
-  /** return  字段配置 */
   return (
     <div>
       {fb && <div className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-sm">当前环境绑定的 DSH 版本 {fb.from} 未安装，已临时使用镜像预装版本 {fb.to} 运行。</div>}

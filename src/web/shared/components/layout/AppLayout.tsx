@@ -16,13 +16,9 @@ import { FeedbackHost } from '../ui/FeedbackHost';
 import { DshStateBadge } from '../ui/StatusBadge';
 import { TaskLogModal } from './TaskLogModal';
 
-// 当前语句或控制分支的作用说明
 const navLinkStyles = tv({
-  /** base 字段配置 */
   base: 'flex items-center w-full text-left px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors',
-  /** variants 字段配置 */
   variants: {
-    /** active 字段配置 */
     active: {
       /** true 分支样式 */
       true: 'bg-blue-50 text-blue-700',
@@ -30,11 +26,9 @@ const navLinkStyles = tv({
       false: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
     },
   },
-  /** defaultVariants 字段配置 */
   defaultVariants: { active: false },
 });
 
-// 当前语句或控制分支的作用说明
 interface MenuItem {
   /** 路由路径 */
   to: string;
@@ -42,7 +36,6 @@ interface MenuItem {
   key: string;
 }
 
-// 当前语句或控制分支的作用说明
 const MENU_ITEMS: MenuItem[] = [
   { to: ROUTES.overview, key: 'overview' },
   { to: ROUTES.versions, key: 'versions' },
@@ -55,7 +48,6 @@ const MENU_ITEMS: MenuItem[] = [
   { to: ROUTES.logs, key: 'logs' },
 ];
 
-// 当前语句或控制分支的作用说明
 const SUB_SETTINGS: MenuItem[] = [
   { to: ROUTES.settingsGeneral, key: 'settingsGeneral' },
   { to: ROUTES.settingsCleanup, key: 'settingsCleanup' },
@@ -65,78 +57,51 @@ const SUB_SETTINGS: MenuItem[] = [
 /** 渲染后台整体布局 AppLayout 组件。
  */
 export function AppLayout() {
-  // 当前语句或控制分支的作用说明
   const status = useSystemStore((s) => s.status);
-  // 当前语句或控制分支的作用说明
   const fetchState = useSystemStore((s) => s.fetchState);
-  // 当前语句或控制分支的作用说明
   const notifyTasksChanged = useTaskStore((s) => s.notifyTasksChanged);
-  // 当前语句或控制分支的作用说明
   const { t } = useI18n();
   // 系统设置子菜单默认收起，点击父菜单才展开
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // 当前语句或控制分支的作用说明
   const navigate = useNavigate();
 
-  /** useEffect 字段配置 */
   useEffect(() => {
     void fetchState();
     // 兜底轮询降为 6 秒一次（实时更新主要由 SSE 事件驱动，减少空转请求）
     const interval = setInterval(() => { void fetchState(); }, 6000);
-    // 当前语句或控制分支的作用说明
     const es = new EventSource('/__admin/api/events');
     es.addEventListener('dsh-status', () => { void fetchState(); });
     es.addEventListener('toolchains', () => { void fetchState(); });
     es.addEventListener('task', (ev: MessageEvent) => {
-      // 当前语句或控制分支的作用说明
       try {
-        // 当前语句或控制分支的作用说明
         const data = JSON.parse(ev.data) as { status?: string };
-        /** if  字段配置 */
         if (data.status && data.status !== 'running') {
-          /** notifyTasksChanged 字段配置 */
           notifyTasksChanged();
         }
-      // 当前语句或控制分支的作用说明
       } catch {
         // 忽略非 JSON 格式的任务广播
       }
     });
-    /** return  字段配置 */
     return () => { clearInterval(interval); es.close(); };
   }, [fetchState, notifyTasksChanged]);
 
-  /** handleRestart 处理逻辑。
-   * @returns 处理结果
-   */
   const handleRestart = async (): Promise<void> => {
-    // 当前语句或控制分支的作用说明
     try {
       await request('/dsh/restart', { method: 'POST' });
-      /** showToast 字段配置 */
       showToast('正在重启 DSH 服务', 'success');
-      /** setTimeout 字段配置 */
       setTimeout(() => { void fetchState(); }, 500);
-    // 当前语句或控制分支的作用说明
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
-  /** handleLogout 处理逻辑。
-   * @returns 处理结果
-   */
   const handleLogout = async (): Promise<void> => {
     await request('/auth/logout', { method: 'POST' });
-    /** navigate 字段配置 */
     navigate(ROUTES.login, { replace: true });
   };
 
-  // 当前语句或控制分支的作用说明
   const curEnv = status?.environments.find((e) => e.id === status.currentEnvId);
 
-  /** return  字段配置 */
   return (
     <div className="min-h-screen flex bg-page">
       <aside className="w-56 shrink-0 bg-white border-r border-line flex flex-col">
@@ -168,7 +133,7 @@ export function AppLayout() {
         </nav>
         <div className="p-3 border-t border-line text-xs text-slate-500">
           <div>预装版本 {status?.presetVersion || '-'}</div>
-          <div className="mt-0.5">单实例模式 · 端口 3080</div>
+          <div className="mt-0.5">单实例模式 · 端口 {String(status?.envInfo?.port ?? 3080)}</div>
         </div>
       </aside>
 

@@ -10,86 +10,47 @@ import { formatBytes } from '@/shared/utils/format';
 import { confirmAction, showToast } from '@/stores/feedbackStore';
 import { useTaskStore } from '@/stores/taskStore';
 
-/** 渲染 CleanupPage 对应的 React 界面组件。
- */
 export function CleanupPage() {
-  // 待处理的值，供后续处理使用
   const [ov, setOv] = useState<StorageOverview | null>(null);
-  // 待处理的值，供后续处理使用
   const [envs, setEnvs] = useState<EnvInfo[]>([]);
-  // 待处理的值，供后续处理使用
   const [targetEnvId, setTargetEnvId] = useState('');
-  // 待处理的值，供后续处理使用
   const [envsLoading, setEnvsLoading] = useState(true);
-  // 局部变量 openTask 用于当前步骤处理
   const openTask = useTaskStore((s) => s.openTask);
-  // 局部变量 refreshTick 用于当前步骤处理
   const refreshTick = useTaskStore((s) => s.refreshTick);
 
-  // 局部变量 load 用于当前步骤处理
   const load = useCallback(async (): Promise<void> => {
-    /** setEnvsLoading 字段配置 */
     setEnvsLoading(true);
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 待处理的值，供后续处理使用
       const [o, e] = await Promise.all([request<StorageOverview>('/storage/overview'), request<{ items: EnvInfo[] }>('/envs')]);
-      /** setOv 字段配置 */
       setOv(o);
-      // 局部变量 stopped 用于当前步骤处理
       const stopped = (e.items || []).filter((x) => !x.running);
-      /** setEnvs 字段配置 */
       setEnvs(stopped);
-      /** setTargetEnvId 字段配置 */
       setTargetEnvId((prev) => (prev && stopped.some((s) => s.id === prev) ? prev : stopped[0]?.id || ''));
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
-    // 无论是否发生异常都执行收尾清理逻辑
     } finally {
-      /** setEnvsLoading 字段配置 */
       setEnvsLoading(false);
     }
   }, []);
 
-  /** useEffect 字段配置 */
   useEffect(() => { void load(); }, [load, refreshTick]);
 
-  /** runClean 处理逻辑。
-   * @param kind kind 入参
-   * @param description description 入参
-   * @returns 处理结果
-   */
   const runClean = async (kind: string, description: string): Promise<void> => {
-    // 局部变量 ok 用于当前步骤处理
     const ok = await confirmAction({ title: '确认执行数据清理', message: description, danger: kind !== 'log' });
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!ok) {
       return;
     }
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 调用返回的结果对象，供后续处理使用
       const r = await request<{ taskId?: string }>('/storage/clean', { method: 'POST', body: { kind, envId: targetEnvId } });
-      // 条件满足时执行对应分支处理
-      // 控制分支处理说明
-      /** if  字段配置 */
       if (r.taskId) {
-        /** openTask 字段配置 */
         openTask(r.taskId);
       }
       else { showToast('清理已完成', 'success'); await load(); }
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
-  /** return  字段配置 */
   return (
     <Card title="数据清理">
       <p className="text-xs text-slate-500 mb-4">以下操作仅清理日志、缓存、临时目录与孤儿数据，不影响已安装的程序与配置。环境删除与重置请在「环境管理」中操作，系统会自动备份。</p>

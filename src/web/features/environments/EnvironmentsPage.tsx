@@ -19,180 +19,97 @@ import { CreateEnvDialog } from './CreateEnvDialog';
 import { EditEnvDialog } from './EditEnvDialog';
 import { ResetEnvDialog } from './ResetEnvDialog';
 
-// 配置对象字段项
 interface PreflightItem {
-  // 配置对象字段项
-  /** name 字段说明 */
   name: string;
-  // 配置对象字段项
-  /** compat 字段说明 */
   compat: string;
 }
 
-/** 渲染 EnvironmentsPage 对应的 React 界面组件。
- */
 export function EnvironmentsPage() {
-  // 待处理的值，供后续处理使用
   const [envs, setEnvs] = useState<EnvInfo[]>([]);
-  // 待处理的值，供后续处理使用
   const [programs, setPrograms] = useState<ProgramInfo[]>([]);
-  // 待处理的值，供后续处理使用
   const [q, setQ] = useState('');
-  // 待处理的值，供后续处理使用
   const [filter, setFilter] = useState('all');
-  // 待处理的值，供后续处理使用
   const [selected, setSelected] = useState<string[]>([]);
-  // 待处理的值，供后续处理使用
   const [dialog, setDialog] = useState<{ type: 'create' | 'clone' | 'change' | 'edit' | 'reset'; env?: EnvInfo } | null>(null);
-  // 局部变量 openTask 用于当前步骤处理
   const openTask = useTaskStore((s) => s.openTask);
-  // 局部变量 refreshTick 用于当前步骤处理
   const refreshTick = useTaskStore((s) => s.refreshTick);
-  // 局部变量 presetVersion 用于当前步骤处理
   const presetVersion = useSystemStore((s) => s.status?.presetVersion);
 
-  // 局部变量 load 用于当前步骤处理
   const load = useCallback(async (): Promise<void> => {
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 待处理的值，供后续处理使用
       const [e, p] = await Promise.all([request<{ items: EnvInfo[] }>('/envs'), request<{ items: ProgramInfo[] }>('/dsh-versions')]);
-      /** setEnvs 字段配置 */
       setEnvs(e.items || []);
-      /** setPrograms 字段配置 */
       setPrograms(p.items || []);
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (err: unknown) {
-      /** showToast 字段配置 */
       showToast(err instanceof Error ? err.message : String(err), 'error');
     }
   }, []);
 
-  /** useEffect 字段配置 */
   useEffect(() => { void load(); }, [load, refreshTick]);
 
-  /** handleSwitch 处理逻辑。
-   * @param env env 入参
-   * @returns 处理结果
-   */
   const handleSwitch = async (env: EnvInfo): Promise<void> => {
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 局部变量 pf 用于当前步骤处理
       const pf = await request<{ items: PreflightItem[] }>('/envs/preflight', { method: 'POST', body: { sourceEnvId: env.id, targetDshVersion: env.dshVersion } });
-      // 局部变量 incompatible 用于当前步骤处理
       const incompatible = (pf.items || []).filter((x) => x.compat === 'incompatible');
-      // 局部变量 disableIncompatible 用于当前步骤处理
       let disableIncompatible = false;
-      // 条件满足时执行对应分支处理
-      // 控制分支处理说明
-      /** if  字段配置 */
       if (incompatible.length > 0) {
-        // 局部变量 ok 用于当前步骤处理
         const ok = await confirmAction({
-          // 配置对象字段项
-          /** title 字段配置 */
           title: '切换前插件兼容提示',
-          // 配置对象字段项
-          /** message 字段配置 */
           message: `目标环境有 ${incompatible.length} 个插件声明与 ${env.dshVersion} 不兼容。确认后将暂时停用这些插件再启动（保留依赖与配置）。`,
         });
-        // 条件满足时执行对应分支处理
-        // 控制分支处理说明
-        /** if  字段配置 */
         if (!ok) {
           return;
         }
         disableIncompatible = true;
       }
-      // 调用返回的结果对象，供后续处理使用
       const r = await request<{ taskId: string }>(`/envs/${env.id}/switch`, { method: 'POST', body: { disableIncompatible } });
-      /** openTask 字段配置 */
       openTask(r.taskId);
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
-  /** handleDeleteOne 处理逻辑。
-   * @param env env 入参
-   * @returns 处理结果
-   */
   const handleDeleteOne = async (env: EnvInfo): Promise<void> => {
-    // 局部变量 ok 用于当前步骤处理
     const ok = await confirmAction({ title: '删除运行环境', message: `确认删除环境「${env.name}」？数据会先移入备份库（可在「存储管理」恢复）。`, danger: true });
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!ok) {
       return;
     }
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 局部变量 r 用于当前步骤处理
       const r = await request<{ ok: boolean; failed?: { reason: string }[] }>(`/envs/${env.id}`, { method: 'DELETE' });
       // 后端业务失败仍返回 HTTP 200，需要检查 ok 字段并提示原因
-      // 控制分支处理说明
-      /** if  字段配置 */
       if (!r.ok) {
-        /** showToast 字段配置 */
         showToast(r.failed?.[0]?.reason || '删除环境失败', 'error');
         return;
       }
-      /** showToast 字段配置 */
       showToast('环境已删除并移入备份', 'success');
       await load();
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (err: unknown) {
-      /** showToast 字段配置 */
       showToast(err instanceof Error ? err.message : String(err), 'error');
     }
   };
 
-  /** handleBatchDelete 处理逻辑。
-   * @returns 处理结果
-   */
   const handleBatchDelete = async (): Promise<void> => {
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!selected.length) { showToast('请先勾选环境', 'error'); return; }
-    // 局部变量 ok 用于当前步骤处理
     const ok = await confirmAction({ title: '批量删除环境', message: `确认删除选中的 ${selected.length} 套环境？数据会移入备份库。`, danger: true });
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!ok) {
       return;
     }
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 调用返回的结果对象，供后续处理使用
       const r = await request<{ succeeded: string[]; failed: { reason: string }[] }>('/envs/batch-delete', { method: 'POST', body: { ids: selected, backup: true } });
-      /** showToast 字段配置 */
       showToast(`批量删除完成：成功 ${r.succeeded.length}，失败 ${r.failed.length}`, r.failed.length ? 'error' : 'success');
-      /** setSelected 字段配置 */
       setSelected([]);
       await load();
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (err: unknown) {
-      /** showToast 字段配置 */
       showToast(err instanceof Error ? err.message : String(err), 'error');
     }
   };
 
-  // 局部变量 filtered 用于当前步骤处理
   const filtered = envs.filter((e) => {
-    // 局部变量 matchQ 用于当前步骤处理
     const matchQ = !q || e.name.includes(q) || e.dshVersion.includes(q) || (e.note || '').includes(q);
-    // 局部变量 matchF 用于当前步骤处理
     const matchF = filter === 'all' || (filter === 'running' && e.running) || (filter === 'stopped' && !e.running);
     return matchQ && matchF;
   });
 
-  /** return  字段配置 */
   return (
     <>
       <Card
@@ -218,9 +135,7 @@ export function EnvironmentsPage() {
             </tr></thead>
             <tbody>
               {filtered.map((e) => {
-                // 局部变量 canDelete 用于当前步骤处理
                 const canDelete = !e.running && !e.isCurrent;
-                /** return  字段配置 */
                 return (
                   <tr key={e.id} className="border-b border-slate-100 align-middle">
                     <td className="py-2.5 px-2"><input type="checkbox" disabled={!canDelete} checked={selected.includes(e.id)} onChange={(ev) => setSelected(ev.target.checked ? [...selected, e.id] : selected.filter((x) => x !== e.id))} /></td>

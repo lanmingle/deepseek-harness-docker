@@ -1,3 +1,4 @@
+// 构建期 DSH 启动自检：核对 loopback 适配、种子启动、launch token 换 Cookie 与运行稳定性
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -11,7 +12,7 @@ const origin = `http://127.0.0.1:${port}`;
 
 if (!dshBin || !fs.existsSync(dshBin)) { console.error(`DSH_BIN 不存在: ${dshBin}`); process.exit(1); }
 
-function searchNeedle(dir) {
+const searchNeedle = (dir) => {
   let entries = [];
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
   const found = [];
@@ -27,7 +28,7 @@ function searchNeedle(dir) {
     }
   }
   return found;
-}
+};
 
 const dshPkgRoot = path.resolve(path.dirname(dshBin), '..');
 const installRoot = path.resolve(dshPkgRoot, '..', '..');
@@ -57,12 +58,12 @@ let logs = '';
 child.stdout.on('data', d => { logs += d.toString('utf8'); if (logs.length > 500000) logs = logs.slice(-300000); process.stdout.write(d); });
 child.stderr.on('data', d => { logs += d.toString('utf8'); if (logs.length > 500000) logs = logs.slice(-300000); process.stderr.write(d); });
 
-async function cleanup() {
+const cleanup = async () => {
   try { process.kill(-child.pid, 'SIGTERM'); } catch { try { child.kill('SIGTERM'); } catch { } }
   await new Promise(r => setTimeout(r, 5000));
   try { if (child.exitCode === null) process.kill(-child.pid, 'SIGKILL'); } catch { }
   try { fs.rmSync(home, { recursive: true, force: true }); } catch { }
-}
+};
 
 let lastStatus = null;
 const deadline = Date.now() + 240000;
@@ -75,7 +76,7 @@ while (Date.now() < deadline) {
   try {
     const r = await fetch(`${origin}/`, { redirect: 'manual', signal: AbortSignal.timeout(3000) });
     lastStatus = r.status;
-    if (r.status < 600) break;
+    if (r.status < 500) break;
   } catch { }
   await new Promise(r => setTimeout(r, 1500));
 }
@@ -103,9 +104,15 @@ if (lastStatus === 401) {
     headers: { 'accept-encoding': 'identity' },
     signal: AbortSignal.timeout(15000),
   });
-  console.log(`[verify-boot] 携带 token 重发返回 ${retry.status}，Set-Cookie 数量 ${retry.headers.getSetCookie().length}`);
+  const retryCookies = retry.headers.getSetCookie();
+  console.log(`[verify-boot] 携带 token 重发返回 ${retry.status}，Set-Cookie 数量 ${retryCookies.length}`);
   if (retry.status === 401 || retry.status >= 500) {
     console.error('[verify-boot] 携带 token 登录仍失败，构建终止');
+    await cleanup();
+    process.exit(1);
+  }
+  if (retryCookies.length === 0) {
+    console.error('[verify-boot] 携带 token 登录未返回 Set-Cookie，换 Cookie 链路异常，构建终止');
     await cleanup();
     process.exit(1);
   }

@@ -12,112 +12,64 @@ import { formatBytes, formatTime } from '@/shared/utils/format';
 import { confirmAction, showToast } from '@/stores/feedbackStore';
 import { useTaskStore } from '@/stores/taskStore';
 
-/** 渲染 StoragePage 对应的 React 界面组件。
- */
 export function StoragePage() {
-  // 待处理的值，供后续处理使用
   const [ov, setOv] = useState<StorageOverview | null>(null);
-  // 待处理的值，供后续处理使用
   const [backups, setBackups] = useState<BackupItem[]>([]);
-  // 待处理的值，供后续处理使用
   const [restoreTarget, setRestoreTarget] = useState<BackupItem | null>(null);
-  // 待处理的值，供后续处理使用
   const [newEnvName, setNewEnvName] = useState('');
-  // 待处理的值，供后续处理使用
   const { lang } = useI18n();
-  // 局部变量 refreshTick 用于当前步骤处理
   const refreshTick = useTaskStore((s) => s.refreshTick);
 
-  // 局部变量 load 用于当前步骤处理
   const load = useCallback(async (): Promise<void> => {
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 待处理的值，供后续处理使用
       const [o, b] = await Promise.all([request<StorageOverview>('/storage/overview'), request<{ items: BackupItem[] }>('/backups')]);
-      /** setOv 字段配置 */
       setOv(o);
-      /** setBackups 字段配置 */
       setBackups(b.items || []);
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   }, []);
 
-  /** useEffect 字段配置 */
   useEffect(() => { void load(); }, [load, refreshTick]);
 
-  // 条件满足时执行对应分支处理
-  // 控制分支处理说明
-  /** if  字段配置 */
   if (!ov) {
     return <Card>加载中…</Card>;
   }
 
-  // 局部变量 pct 用于当前步骤处理
   const pct = ov.disk.total > 0 ? Math.min(100, Math.round((ov.disk.used / ov.disk.total) * 100)) : 0;
 
-  /** handleOpenRestore 处理逻辑。
-   * @param b b 入参
-   */
   const handleOpenRestore = (b: BackupItem): void => {
-    /** setRestoreTarget 字段配置 */
     setRestoreTarget(b);
-    /** setNewEnvName 字段配置 */
     setNewEnvName(`${b.envName}-恢复`);
   };
 
-  /** handleRestore 处理逻辑。
-   * @returns 处理结果
-   */
   const handleRestore = async (): Promise<void> => {
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!restoreTarget) {
       return;
     }
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
       await request(`/backups/${encodeURIComponent(restoreTarget.dirName)}/restore`, { method: 'POST', body: { name: newEnvName } });
-      /** showToast 字段配置 */
       showToast('已从备份恢复为新环境，可在「环境管理」中切换', 'success');
-      /** setRestoreTarget 字段配置 */
       setRestoreTarget(null);
       await load();
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
-  /** handleDeleteBackup 处理逻辑。
-   * @param dirName dirName 入参
-   * @returns 处理结果
-   */
   const handleDeleteBackup = async (dirName: string): Promise<void> => {
-    // 局部变量 ok 用于当前步骤处理
     const ok = await confirmAction({ title: '删除备份', message: `确认永久删除备份 ${dirName}？此操作不可恢复。`, danger: true });
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!ok) {
       return;
     }
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
       await request(`/backups/${encodeURIComponent(dirName)}`, { method: 'DELETE' });
       await load();
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
-  /** return  字段配置 */
   return (
     <>
       <Card title="存储管理" actions={<Button size="sm" onClick={() => void load()}>刷新</Button>}>

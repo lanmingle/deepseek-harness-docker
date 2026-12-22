@@ -12,232 +12,122 @@ import { formatBytes } from '@/shared/utils/format';
 import { confirmAction, showToast } from '@/stores/feedbackStore';
 import { useTaskStore } from '@/stores/taskStore';
 
-// 配置对象字段项
 interface RemoteVersionsData {
-  // 配置对象字段项
-  /** distTags 字段说明 */
   distTags: Record<string, string> | null;
-  // 配置对象字段项
-  /** versions 字段说明 */
   versions: { version: string; publishedAt: string | null }[];
-  // 配置对象字段项
-  /** error 字段说明 */
   error: string | null;
-  // 配置对象字段项
-  /** fromCache 字段说明 */
   fromCache?: boolean;
-  // 配置对象字段项
-  /** cachedAt 字段说明 */
   cachedAt?: string | null;
 }
 
-/** 渲染 VersionsPage 对应的 React 界面组件。
- */
 export function VersionsPage() {
-  // 待处理的值，供后续处理使用
   const [items, setItems] = useState<ProgramInfo[]>([]);
-  // 待处理的值，供后续处理使用
   const [preset, setPreset] = useState('');
-  // 待处理的值，供后续处理使用
   const [q, setQ] = useState('');
-  // 待处理的值，供后续处理使用
   const [onlyUnused, setOnlyUnused] = useState(false);
-  // 待处理的值，供后续处理使用
   const [installSpec, setInstallSpec] = useState('');
-  // 待处理的值，供后续处理使用
   const [remote, setRemote] = useState<RemoteVersionsData | null>(null);
-  // 待处理的值，供后续处理使用
   const [selected, setSelected] = useState<string[]>([]);
-  // 局部变量 openTask 用于当前步骤处理
   const openTask = useTaskStore((s) => s.openTask);
-  // 局部变量 refreshTick 用于当前步骤处理
   const refreshTick = useTaskStore((s) => s.refreshTick);
 
-  // 局部变量 load 用于当前步骤处理
   const load = useCallback(async (): Promise<void> => {
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 调用返回的结果对象，供后续处理使用
       const r = await request<{ items: ProgramInfo[]; presetVersion: string }>('/dsh-versions');
-      /** setItems 字段配置 */
       setItems(r.items || []);
-      /** setPreset 字段配置 */
       setPreset(r.presetVersion || '');
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   }, []);
 
-  /** useEffect 字段配置 */
   useEffect(() => { void load(); }, [load, refreshTick]);
 
-  // 局部变量 filtered 用于当前步骤处理
   const filtered = items.filter((p) => {
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (onlyUnused && p.usedByCount > 0) {
       return false;
     }
     return !q || p.dirName.includes(q) || p.version.includes(q);
   });
 
-  /** loadRemote 处理逻辑。
-   * @param force 是否强制向远端刷新
-   * @param notify 是否展示结果提示
-   */
   const loadRemote = useCallback(async (force: boolean, notify: boolean): Promise<void> => {
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 调用返回的结果对象，供后续处理使用
       const r = await request<RemoteVersionsData>(`/dsh-versions/remote${force ? '?refresh=1' : ''}`);
-      /** setRemote 字段配置 */
       setRemote(r);
-      // 条件满足时执行对应分支处理
-      // 控制分支处理说明
-      /** if  字段配置 */
       if (notify) {
-        // 条件满足时执行对应分支处理
-        // 控制分支处理说明
-        /** if  字段配置 */
         if (r.error) {
-          /** showToast 字段配置 */
           showToast(r.error, 'error');
         }
         else {
-          /** showToast 字段配置 */
           showToast('远端版本列表已更新', 'success');
         }
       }
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      // 条件满足时执行对应分支处理
-      // 控制分支处理说明
-      /** if  字段配置 */
       if (notify) {
-        /** showToast 字段配置 */
         showToast(e instanceof Error ? e.message : String(e), 'error');
       }
     }
   }, []);
 
   // 首次进入页面默认加载远端版本（优先使用数据卷缓存，不重复请求远端）
-  /** useEffect 字段配置 */
   useEffect(() => { void loadRemote(false, false); }, [loadRemote]);
 
-  /** handleLoadRemote 处理逻辑。
-   * @returns 处理结果
-   */
   const handleLoadRemote = async (): Promise<void> => {
     await loadRemote(true, true);
   };
 
-  /** handleInstall 处理逻辑。
-   * @returns 处理结果
-   */
   const handleInstall = async (): Promise<void> => {
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!installSpec.trim()) { showToast('请输入要安装的版本号或标签', 'error'); return; }
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 调用返回的结果对象，供后续处理使用
       const r = await request<{ taskId: string }>('/dsh-versions/install', { method: 'POST', body: { version: installSpec.trim() } });
-      /** openTask 字段配置 */
       openTask(r.taskId);
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
-  /** handleDeleteOne 处理逻辑。
-   * @param dirName dirName 入参
-   * @returns 处理结果
-   */
   const handleDeleteOne = async (dirName: string): Promise<void> => {
-    // 局部变量 ok 用于当前步骤处理
     const ok = await confirmAction({ title: '删除 DSH 程序版本', message: `确认删除程序目录 ${dirName}？被环境引用的版本不可删除。`, danger: true });
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!ok) {
       return;
     }
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 调用返回的结果对象，供后续处理使用
       const r = await request<{ ok: boolean; failed?: { reason: string }[] }>(`/dsh-versions/${encodeURIComponent(dirName)}`, { method: 'DELETE' });
-      // 条件满足时执行对应分支处理
-      // 控制分支处理说明
-      /** if  字段配置 */
       if (!r.ok && r.failed?.length) {
-        /** showToast 字段配置 */
         showToast(r.failed.map((f) => f.reason).join('\n'), 'error', );
       }
       else {
-        /** showToast 字段配置 */
         showToast('程序版本已删除', 'success');
       }
-      /** setSelected 字段配置 */
       setSelected([]);
       await load();
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
-  /** handleBatchDelete 处理逻辑。
-   * @returns 处理结果
-   */
   const handleBatchDelete = async (): Promise<void> => {
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!selected.length) { showToast('请先勾选要删除的程序版本', 'error'); return; }
-    // 局部变量 ok 用于当前步骤处理
     const ok = await confirmAction({ title: '批量删除程序版本', message: `确认删除勾选的 ${selected.length} 个程序目录？`, danger: true });
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!ok) {
       return;
     }
-    // 调用返回的结果对象，供后续处理使用
     const r = await request<{ succeeded: string[]; failed: { reason: string }[] }>('/dsh-versions/batch-delete', { method: 'POST', body: { versions: selected } });
-    /** showToast 字段配置 */
     showToast(`删除完成：成功 ${r.succeeded.length} 个，失败 ${r.failed.length} 个`, r.failed.length ? 'error' : 'success');
-    /** setSelected 字段配置 */
     setSelected([]);
     await load();
   };
 
-  /** handlePruneUnused 处理逻辑。
-   * @returns 处理结果
-   */
   const handlePruneUnused = async (): Promise<void> => {
-    // 局部变量 ok 用于当前步骤处理
     const ok = await confirmAction({ title: '清理未引用程序版本', message: '将删除所有未被环境引用的非预装程序目录，预装版本保留。确认继续？', danger: true });
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!ok) {
       return;
     }
-    // 调用返回的结果对象，供后续处理使用
     const r = await request<{ succeeded: string[] }>('/dsh-versions/prune-unused', { method: 'POST' });
-    /** showToast 字段配置 */
     showToast(`已清理 ${r.succeeded.length} 个未使用程序目录`, 'success');
     await load();
   };
 
-  /** return  字段配置 */
   return (
     <Card
       title="版本管理"

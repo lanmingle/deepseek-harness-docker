@@ -1,3 +1,4 @@
+// 构建期管理服务冒烟测试：校验打包产物、SPA 静态资源、登录鉴权、核心 API 与真实 PTY WebSocket
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,11 +30,11 @@ let logs = '';
 child.stdout.on('data', d => { logs += d.toString(); process.stdout.write(d); });
 child.stderr.on('data', d => { logs += d.toString(); process.stderr.write(d); });
 
-function stop(code) {
+const stop = (code) => {
   try { child.kill('SIGKILL'); } catch { }
   try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch { }
   process.exit(code);
-}
+};
 
 const base = `http://127.0.0.1:${port}`;
 const deadline = Date.now() + 20000;

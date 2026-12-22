@@ -1,8 +1,6 @@
-// paths.ts 模块：封装该文件相关的类型、常量与函数实现
+// 容器路径配置：集中定义可被环境变量覆盖的目录、文件、端口与命令路径
 import path from 'node:path';
 
-/** paths 函数的业务处理逻辑。
- */
 export const paths = {
   get appDir() { return process.env.APP_DIR || '/app'; },
   get dataDir() { return process.env.DATA_DIR || '/data'; },
@@ -29,10 +27,6 @@ export const paths = {
   get pnpmCmd() { return process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'; },
 };
 
-/** isSafeSegment 函数的业务处理逻辑。
- * @param s s 入参
- * @returns 处理结果
- */
 export const isSafeSegment = (s: string): boolean => {
   return typeof s === 'string' && s.length > 0 && s.length <= 128 && !s.includes('..') && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(s);
 };

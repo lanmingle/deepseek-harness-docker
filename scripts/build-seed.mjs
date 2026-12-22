@@ -1,3 +1,4 @@
+// 构建期种子生成：安装预装 DSH 与默认插件，并组装与 pnpm store 共享硬链接的初始 profile
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -12,9 +13,9 @@ const pluginsRaw = process.env.DSH_PLUGINS || '';
 const plugins = pluginsRaw.split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
 const storeDir = process.env.PNPM_STORE_DIR || '/usr/local/share/pnpm-store';
 
-function log(msg) { console.log(`[build-seed] ${msg}`); }
+const log = (msg) => { console.log(`[build-seed] ${msg}`); };
 
-function moveDir(src, dest) {
+const moveDir = (src, dest) => {
   try {
     fs.renameSync(src, dest);
   } catch (e) {
@@ -25,14 +26,14 @@ function moveDir(src, dest) {
       throw e;
     }
   }
-}
+};
 
-function getDshRealVersion(prefix) {
+const getDshRealVersion = (prefix) => {
   const p = path.join(prefix, 'lib', 'node_modules', '@deepseek-ai', 'dsh', 'package.json');
   return JSON.parse(fs.readFileSync(p, 'utf8')).version;
-}
+};
 
-function mergeAllowBuilds(file, keys) {
+const mergeAllowBuilds = (file, keys) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
   const lines = text.split('\n');
@@ -62,9 +63,9 @@ function mergeAllowBuilds(file, keys) {
     }
   }
   fs.writeFileSync(file, kept.join('\n') + '\n', 'utf8');
-}
+};
 
-function extractIgnoredBuilds(output) {
+const extractIgnoredBuilds = (output) => {
   const set = new Set();
   const m = output.match(/Ignored build scripts:\s*([^\n]+)/i);
   if (m) {
@@ -74,16 +75,16 @@ function extractIgnoredBuilds(output) {
     }
   }
   return Array.from(set);
-}
+};
 
-function runPnpmPlugin(dshEntry, env, args, registryUrl) {
+const runPnpmPlugin = (dshEntry, env, args, registryUrl) => {
   const fullArgs = [dshEntry, 'plugin', '--profile', 'web', ...args, `--registry=${registryUrl}`, `--store-dir=${storeDir}`];
   log(`运行: node ${fullArgs.join(' ')}`);
   const res = spawnSync(process.execPath, fullArgs, { env, encoding: 'utf8', timeout: 600000, maxBuffer: 20 * 1024 * 1024 });
   const out = `${res.stdout || ''}\n${res.stderr || ''}${res.error ? '\n[spawn-error] ' + res.error.message : ''}`;
   process.stdout.write(out + '\n');
   return { code: res.status ?? 1, output: out };
-}
+};
 
 fs.mkdirSync(dshInstallDir, { recursive: true });
 const realVersion = getDshRealVersion(presetPrefix);

@@ -12,90 +12,45 @@ import { useTaskStore } from '@/stores/taskStore';
 
 import { STRATEGY_OPTIONS, PreflightTable } from './EnvShared';
 
-// 配置对象字段项
 interface ChangeVersionDialogProps {
-  // 配置对象字段项
-  /** env 字段说明 */
   env: EnvInfo | null;
-  /** handle 函数的业务处理逻辑。
-   */
   onClose: () => void;
-  // 配置对象字段项
-  /** programs 字段说明 */
   programs: ProgramInfo[];
 }
 
-/** 渲染 ChangeVersionDialog 对应的 React 界面组件。
- * @param props 组件 Props 属性对象
- */
 export function ChangeVersionDialog(props: ChangeVersionDialogProps) {
-  // 待处理的值，供后续处理使用
   const { env, onClose, programs } = props;
-  // 待处理的值，供后续处理使用
   const [targetVersion, setTargetVersion] = useState('');
-  // 待处理的值，供后续处理使用
   const [mode, setMode] = useState<'derive' | 'inplace'>('derive');
-  // 待处理的值，供后续处理使用
   const [strategy, setStrategy] = useState<'disable' | 'replace' | 'exempt' | 'keep'>('disable');
-  // 待处理的值，供后续处理使用
   const [newName, setNewName] = useState('');
-  // 待处理的值，供后续处理使用
   const [pf, setPf] = useState<unknown>(null);
-  // 局部变量 openTask 用于当前步骤处理
   const openTask = useTaskStore((s) => s.openTask);
 
-  // 条件满足时执行对应分支处理
-  // 控制分支处理说明
-  /** if  字段配置 */
   if (!env) {
     return null;
   }
 
-  /** handleCheck 处理逻辑。
-   * @returns 处理结果
-   */
   const handleCheck = async (): Promise<void> => {
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!targetVersion.trim()) { showToast('请输入目标 DSH 版本', 'error'); return; }
-    // 调用返回的结果对象，供后续处理使用
     const r = await request('/envs/preflight', { method: 'POST', body: { sourceEnvId: env.id, targetDshVersion: targetVersion.trim() } });
-    /** setPf 字段配置 */
     setPf(r);
   };
 
-  /** handleSubmit 处理逻辑。
-   * @returns 处理结果
-   */
   const handleSubmit = async (): Promise<void> => {
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!targetVersion.trim()) { showToast('请输入目标 DSH 版本', 'error'); return; }
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 调用返回的结果对象，供后续处理使用
       const r = await request<{ taskId: string }>(`/envs/${env.id}/change-version`, {
-        // 配置对象字段项
-        /** method 字段配置 */
         method: 'POST',
-        // 配置对象字段项
-        /** body 字段配置 */
         body: { targetVersion: targetVersion.trim(), mode, pluginStrategy: strategy, newName, switchAfter: true },
       });
-      /** onClose 字段配置 */
       onClose();
-      /** openTask 字段配置 */
       openTask(r.taskId);
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
-  /** return  字段配置 */
   return (
     <Modal open={Boolean(env)} title={`变更环境 DSH 版本：${env.name}`} onClose={onClose} maxWidth={700}
       footer={<ModalFooter onCancel={onClose} onConfirm={handleSubmit} confirmText="确认变更" />}>

@@ -10,48 +10,28 @@ import { Input } from '@/shared/components/ui/Input';
 import { useI18n } from '@/shared/i18n';
 import { showToast } from '@/stores/feedbackStore';
 
-/** 渲染 AccountPage 对应的 React 界面组件。
- */
 export function AccountPage() {
-  // 待处理的值，供后续处理使用
   const [envManaged, setEnvManaged] = useState(false);
-  // 待处理的值，供后续处理使用
   const [oldPassword, setOldPassword] = useState('');
-  // 待处理的值，供后续处理使用
   const [newPassword, setNewPassword] = useState('');
-  // 待处理的值，供后续处理使用
   const { t } = useI18n();
-  // 局部变量 navigate 用于当前步骤处理
   const navigate = useNavigate();
 
-  /** useEffect 字段配置 */
   useEffect(() => {
     void request<{ envManaged: boolean }>('/auth/me').then((r) => setEnvManaged(Boolean(r.envManaged)));
   }, []);
 
-  /** handleChange 处理逻辑。
-   * @returns 处理结果
-   */
   const handleChange = async (): Promise<void> => {
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!newPassword.trim()) { showToast('新密码不能为空', 'error'); return; }
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
       await request('/auth/password', { method: 'POST', body: { oldPassword, newPassword } });
-      /** showToast 字段配置 */
       showToast('密码已修改，请重新登录', 'success');
-      /** setTimeout 字段配置 */
       setTimeout(() => navigate(ROUTES_LOGIN, { replace: true }), 800);
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
-  /** return  字段配置 */
   return (
     <Card title="修改管理密码">
       {envManaged ? (
@@ -68,5 +48,4 @@ export function AccountPage() {
   );
 }
 
-// 局部变量 ROUTES_LOGIN 用于当前步骤处理
 const ROUTES_LOGIN = '/login';

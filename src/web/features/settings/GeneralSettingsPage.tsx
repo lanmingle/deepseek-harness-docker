@@ -7,99 +7,55 @@ import { Card } from '@/shared/components/ui/Card';
 import { Input } from '@/shared/components/ui/Input';
 import { showToast } from '@/stores/feedbackStore';
 
-/** 渲染 GeneralSettingsPage 对应的 React 界面组件。
- */
 export function GeneralSettingsPage() {
-  // 待处理的值，供后续处理使用
   const [registry, setRegistry] = useState('');
-  // 待处理的值，供后续处理使用
   const [effective, setEffective] = useState('');
-  // 待处理的值，供后续处理使用
   const [testMsg, setTestMsg] = useState('');
-  // 待处理的值，供后续处理使用
   const [prefixInput, setPrefixInput] = useState('');
-  // 待处理的值，供后续处理使用
   const [prefixes, setPrefixes] = useState<string[]>([]);
 
-  /** useEffect 字段配置 */
   useEffect(() => {
     void request<{ registry: { effective: string; saved: string | null }; publicPathPrefixes: string[] }>('/settings').then((r) => {
-      /** setRegistry 字段配置 */
       setRegistry(r.registry.saved || '');
-      /** setEffective 字段配置 */
       setEffective(r.registry.effective);
-      /** setPrefixes 字段配置 */
       setPrefixes(r.publicPathPrefixes || []);
     }).catch((e: unknown) => {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     });
   }, []);
 
-  /** handleSaveRegistry 处理逻辑。
-   * @param value 目标值
-   * @returns 处理结果
-   */
   const handleSaveRegistry = async (value: string): Promise<void> => {
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 调用返回的结果对象，供后续处理使用
       const r = await request<{ registry: { effective: string } }>('/settings/registry', { method: 'POST', body: { registry: value } });
-      /** setEffective 字段配置 */
       setEffective(r.registry.effective);
-      /** setRegistry 字段配置 */
       setRegistry(value ? r.registry.effective : '');
-      /** showToast 字段配置 */
       showToast('npm 源已更新', 'success');
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
-  /** handleTestRegistry 处理逻辑。
-   * @returns 处理结果
-   */
   const handleTestRegistry = async (): Promise<void> => {
-    /** setTestMsg 字段配置 */
     setTestMsg('测试中…');
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 调用返回的结果对象，供后续处理使用
       const r = await request<{ ok: boolean; status?: number; latencyMs: number; error?: string }>('/settings/registry/test', { method: 'POST', body: { registry: registry || effective } });
-      /** setTestMsg 字段配置 */
       setTestMsg(r.ok ? `连接成功：HTTP ${r.status}，延迟 ${r.latencyMs} ms` : `连接失败：${r.error || ''}（${r.latencyMs} ms）`);
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** setTestMsg 字段配置 */
       setTestMsg(`连接失败：${e instanceof Error ? e.message : String(e)}`);
     }
   };
 
-  /** handleSavePrefixes 处理逻辑。
-   * @param next next 入参
-   * @returns 处理结果
-   */
   const handleSavePrefixes = async (next: string[]): Promise<void> => {
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 调用返回的结果对象，供后续处理使用
       const r = await request<{ publicPathPrefixes: string[] }>('/settings/public-prefixes', { method: 'POST', body: { prefixes: next } });
-      /** setPrefixes 字段配置 */
       setPrefixes(r.publicPathPrefixes);
-      /** setPrefixInput 字段配置 */
       setPrefixInput('');
-      /** showToast 字段配置 */
       showToast('公开路径前缀已更新', 'success');
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
-  /** return  字段配置 */
   return (
     <>
       <Card title="npm 源设置">

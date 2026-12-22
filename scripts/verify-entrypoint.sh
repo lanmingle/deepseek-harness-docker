@@ -1,4 +1,5 @@
 #!/bin/sh
+# 构建期入口自检：模拟空卷覆盖与容器重建，验证预装恢复及 /root 持久化链接
 set -eu
 
 export DATA_DIR=/tmp/e2e-entry-data

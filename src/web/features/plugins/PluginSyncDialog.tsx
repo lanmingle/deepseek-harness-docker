@@ -9,90 +9,45 @@ import type { EnvInfo } from '@/shared/types';
 import { showToast } from '@/stores/feedbackStore';
 import { useTaskStore } from '@/stores/taskStore';
 
-// 配置对象字段项
 interface PlanRow {
-  // 配置对象字段项
-  /** name 字段说明 */
   name: string;
-  // 配置对象字段项
-  /** action 字段说明 */
   action: string;
-  // 配置对象字段项
-  /** from 字段说明 */
   from?: string | null;
-  // 配置对象字段项
-  /** to 字段说明 */
   to?: string | null;
 }
 
-// 配置对象字段项
 interface PluginSyncDialogProps {
-  // 配置对象字段项
-  /** sourceEnv 字段说明 */
   sourceEnv: { id: string; name: string; dshVersion: string } | null;
-  // 配置对象字段项
-  /** envs 字段说明 */
   envs: EnvInfo[];
-  /** handle 函数的业务处理逻辑。
-   */
   onClose: () => void;
 }
 
-/** 渲染 PluginSyncDialog 对应的 React 界面组件。
- * @param props 组件 Props 属性对象
- */
 export function PluginSyncDialog(props: PluginSyncDialogProps) {
-  // 待处理的值，供后续处理使用
   const { sourceEnv, envs, onClose } = props;
-  // 局部变量 others 用于当前步骤处理
   const others = sourceEnv ? envs.filter((e) => e.id !== sourceEnv.id) : [];
-  // 待处理的值，供后续处理使用
   const [targetEnvId, setTargetEnvId] = useState('');
-  // 待处理的值，供后续处理使用
   const [mode, setMode] = useState<'merge' | 'exact'>('merge');
-  // 待处理的值，供后续处理使用
   const [onIncompat, setOnIncompat] = useState<'best' | 'skip'>('best');
-  // 待处理的值，供后续处理使用
   const [plan, setPlan] = useState<PlanRow[]>([]);
-  // 局部变量 openTask 用于当前步骤处理
   const openTask = useTaskStore((s) => s.openTask);
 
-  // 条件满足时执行对应分支处理
-  // 控制分支处理说明
-  /** if  字段配置 */
   if (!sourceEnv) {
     return null;
   }
-  // 局部变量 effectiveTarget 用于当前步骤处理
   const effectiveTarget = others.some((o) => o.id === targetEnvId) ? targetEnvId : (others[0]?.id || '');
 
-  /** handlePreview 处理逻辑。
-   * @returns 处理结果
-   */
   const handlePreview = async (): Promise<void> => {
-    // 调用返回的结果对象，供后续处理使用
     const r = await request<{ plan: PlanRow[] }>('/plugins/sync', { method: 'POST', body: { sourceEnvId: sourceEnv.id, targetEnvId: effectiveTarget, mode, onIncompat, dryRun: true } });
-    /** setPlan 字段配置 */
     setPlan(r.plan || []);
   };
 
-  /** handleExecute 处理逻辑。
-   * @returns 处理结果
-   */
   const handleExecute = async (): Promise<void> => {
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!effectiveTarget) { showToast('暂无可同步的目标环境', 'error'); return; }
-    // 调用返回的结果对象，供后续处理使用
     const r = await request<{ taskId: string }>('/plugins/sync', { method: 'POST', body: { sourceEnvId: sourceEnv.id, targetEnvId: effectiveTarget, mode, onIncompat, dryRun: false } });
-    /** onClose 字段配置 */
     onClose();
-    /** openTask 字段配置 */
     openTask(r.taskId);
   };
 
-  /** return  字段配置 */
   return (
     <Modal open={Boolean(sourceEnv)} title={`同步插件清单（来源：${sourceEnv.name}）`} onClose={onClose} maxWidth={700}
       footer={<ModalFooter onCancel={onClose} onConfirm={handleExecute} confirmText="执行同步" />}>

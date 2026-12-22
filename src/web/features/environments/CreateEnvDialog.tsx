@@ -12,136 +12,69 @@ import { useTaskStore } from '@/stores/taskStore';
 
 import { PreflightTable, STRATEGY_OPTIONS } from './EnvShared';
 
-// 配置对象字段项
 interface CreateEnvDialogProps {
-  // 配置对象字段项
-  /** open 字段说明 */
   open: boolean;
-  /** handle 函数的业务处理逻辑。
-   */
   onClose: () => void;
-  // 配置对象字段项
-  /** programs 字段说明 */
   programs: ProgramInfo[];
-  // 配置对象字段项
-  /** envs 字段说明 */
   envs: EnvInfo[];
-  // 配置对象字段项
-  /** cloneFromId 字段说明 */
   cloneFromId?: string | null;
-  // 配置对象字段项
-  /** presetVersion 字段说明 */
   presetVersion?: string;
 }
 
-/** 渲染 CreateEnvDialog 对应的 React 界面组件。
- * @param props 组件 Props 属性对象
- */
 export function CreateEnvDialog(props: CreateEnvDialogProps) {
-  // 待处理的值，供后续处理使用
   const { open, onClose, programs, envs, cloneFromId, presetVersion } = props;
-  // 局部变量 clonePreset 用于当前步骤处理
   const clonePreset = cloneFromId ? envs.find((e) => e.id === cloneFromId) : undefined;
-  // 待处理的值，供后续处理使用
   const [name, setName] = useState('');
-  // 待处理的值，供后续处理使用
   const [version, setVersion] = useState('');
-  // 待处理的值，供后续处理使用
   const [source, setSource] = useState<'clone' | 'template' | 'blank'>('clone');
-  // 待处理的值，供后续处理使用
   const [sourceEnvId, setSourceEnvId] = useState('');
-  // 待处理的值，供后续处理使用
   const [includeSessions, setIncludeSessions] = useState(true);
-  // 待处理的值，供后续处理使用
   const [workDirMode, setWorkDirMode] = useState<'shared' | 'own'>('shared');
-  // 待处理的值，供后续处理使用
   const [strategy, setStrategy] = useState<'disable' | 'replace' | 'exempt' | 'keep'>('disable');
-  // 待处理的值，供后续处理使用
   const [switchAfter, setSwitchAfter] = useState(false);
-  // 待处理的值，供后续处理使用
   const [preflight, setPreflight] = useState<unknown>(null);
-  // 局部变量 openTask 用于当前步骤处理
   const openTask = useTaskStore((s) => s.openTask);
 
-  /** useEffect 字段配置 */
   useEffect(() => {
     // 每次弹窗打开时按是否克隆预设初始化表单默认值
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!open) {
       return;
     }
-    /** setName 字段配置 */
     setName(clonePreset ? `${clonePreset.name}-副本` : '');
-    /** setVersion 字段配置 */
     setVersion(clonePreset?.dshVersion || presetVersion || '');
-    /** setSource 字段配置 */
     setSource('clone');
-    /** setSourceEnvId 字段配置 */
     setSourceEnvId(cloneFromId || envs.find((e) => e.isCurrent)?.id || envs[0]?.id || '');
-    /** setIncludeSessions 字段配置 */
     setIncludeSessions(true);
-    /** setPreflight 字段配置 */
     setPreflight(null);
   }, [open, cloneFromId, presetVersion]);
 
-  /** handlePreflight 处理逻辑。
-   * @returns 处理结果
-   */
   const handlePreflight = async (): Promise<void> => {
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!version.trim()) { showToast('请先填写目标 DSH 版本', 'error'); return; }
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 调用返回的结果对象，供后续处理使用
       const r = await request('/envs/preflight', { method: 'POST', body: { sourceEnvId: source === 'clone' ? sourceEnvId : (envs[0]?.id || ''), targetDshVersion: version.trim() } });
-      /** setPreflight 字段配置 */
       setPreflight(r);
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
-  /** handleCreate 处理逻辑。
-   * @returns 处理结果
-   */
   const handleCreate = async (): Promise<void> => {
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!version.trim()) { showToast('请填写 DSH 版本', 'error'); return; }
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 调用返回的结果对象，供后续处理使用
       const r = await request<{ taskId: string }>('/envs', {
-        // 配置对象字段项
-        /** method 字段配置 */
         method: 'POST',
-        // 配置对象字段项
-        /** body 字段配置 */
         body: {
-          // 配置对象字段项
-          /** name 字段配置 */
           name: name.trim() || version.trim(), dshVersion: version.trim(), source, sourceEnvId, includeSessions,
           workDirMode, switchAfter, pluginStrategy: strategy,
         },
       });
-      /** onClose 字段配置 */
       onClose();
-      /** openTask 字段配置 */
       openTask(r.taskId);
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
-  /** return  字段配置 */
   return (
     <Modal open={open} title={clonePreset ? '克隆运行环境' : '新建运行环境'} onClose={onClose} maxWidth={740}
       footer={<ModalFooter onCancel={onClose} onConfirm={handleCreate} confirmText="创建环境" />}>

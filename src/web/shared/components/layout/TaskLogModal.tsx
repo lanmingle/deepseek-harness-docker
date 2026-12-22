@@ -10,195 +10,105 @@ import { useTaskStore } from '@/stores/taskStore';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 
-/** 渲染 TaskLogModal 对应的 React 界面组件。
- */
 export function TaskLogModal() {
-  // 局部变量 taskId 用于当前步骤处理
   const taskId = useTaskStore((s) => s.focusedTaskId);
-  // 局部变量 installContext 用于当前步骤处理
   const installContext = useTaskStore((s) => s.installContext);
-  // 局部变量 closeTask 用于当前步骤处理
   const closeTask = useTaskStore((s) => s.closeTask);
-  // 局部变量 openTask 用于当前步骤处理
   const openTask = useTaskStore((s) => s.openTask);
-  // 局部变量 notifyTasksChanged 用于当前步骤处理
   const notifyTasksChanged = useTaskStore((s) => s.notifyTasksChanged);
-  // 待处理的值，供后续处理使用
   const { t } = useI18n();
 
-  // 待处理的值，供后续处理使用
   const [task, setTask] = useState<TaskInfo | null>(null);
-  // 待处理的值，供后续处理使用
   const [logs, setLogs] = useState<string[]>([]);
-  // 待处理的值，供后续处理使用
   const [busyRetry, setBusyRetry] = useState(false);
-  // 局部变量 preRef 用于当前步骤处理
   const preRef = useRef<HTMLDivElement>(null);
 
-  /** useEffect 字段配置 */
   useEffect(() => {
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!taskId) { setTask(null); setLogs([]); return; }
-    // 局部变量 active 用于当前步骤处理
     let active = true;
-    // 局部变量 timer 用于当前步骤处理
     let timer: ReturnType<typeof setTimeout> | null = null;
-    /** poll 处理逻辑。
-     * @returns 处理结果
-     */
     const poll = async (): Promise<void> => {
-      // 尝试执行下方操作，异常时交由捕获块处理
       try {
-        // 调用返回的结果对象，供后续处理使用
         const r = await apiTaskDetail(taskId);
-        // 条件满足时执行对应分支处理
-        // 控制分支处理说明
-        /** if  字段配置 */
         if (!active) {
           return;
         }
-        /** setTask 字段配置 */
         setTask(r.task);
-        /** setLogs 字段配置 */
         setLogs(r.logs || []);
-        // 条件满足时执行对应分支处理
-        // 控制分支处理说明
-        /** if  字段配置 */
         if (r.task.status === 'running') {
           timer = setTimeout(poll, 1000);
-        // 上方条件不满足时执行备选分支处理
         } else {
-          /** notifyTasksChanged 字段配置 */
           notifyTasksChanged();
         }
-      // 捕获上方操作抛出的异常并执行恢复或错误处理
       } catch {
-        // 条件满足时执行对应分支处理
-        // 控制分支处理说明
-        /** if  字段配置 */
         if (active) {
           timer = setTimeout(poll, 2500);
         }
       }
     };
     void poll();
-    /** return  字段配置 */
     return () => { active = false; if (timer) {
-      /** clearTimeout 字段配置 */
       clearTimeout(timer);
     } };
   }, [taskId, notifyTasksChanged]);
 
-  /** useEffect 字段配置 */
   useEffect(() => {
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (preRef.current) {
       preRef.current.scrollTop = preRef.current.scrollHeight;
     }
   }, [logs]);
 
-  /** handleCancel 处理逻辑。
-   * @returns 处理结果
-   */
   const handleCancel = async (): Promise<void> => {
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!taskId) {
       return;
     }
     await apiCancelTask(taskId);
-    /** showToast 字段配置 */
     showToast('已提交取消请求');
   };
 
-  /** handleApproveBuilds 处理逻辑。
-   * @returns 处理结果
-   */
   const handleApproveBuilds = async (): Promise<void> => {
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!installContext || !task?.result) {
       return;
     }
-    // 局部变量 pending 用于当前步骤处理
     const pending = task.result.pendingBuilds;
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!Array.isArray(pending)) {
       return;
     }
-    /** setBusyRetry 字段配置 */
     setBusyRetry(true);
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 待处理的值，供后续处理使用
       const { request } = await import('@/shared/api/client');
       await request('/plugins/build-approval', { method: 'POST', body: { envId: installContext.envId, keys: pending } });
-      // 调用返回的结果对象，供后续处理使用
       const r = await apiPluginInstall({ envId: installContext.envId, spec: installContext.spec, saveExact: installContext.saveExact });
-      /** openTask 字段配置 */
       openTask(r.taskId, installContext);
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
-    // 无论是否发生异常都执行收尾清理逻辑
     } finally {
-      /** setBusyRetry 字段配置 */
       setBusyRetry(false);
     }
   };
 
-  /** handleExemptRetry 处理逻辑。
-   * @returns 处理结果
-   */
   const handleExemptRetry = async (): Promise<void> => {
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
     if (!installContext) {
       return;
     }
-    /** setBusyRetry 字段配置 */
     setBusyRetry(true);
-    // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      // 调用返回的结果对象，供后续处理使用
       const r = await apiPluginInstall({ envId: installContext.envId, spec: installContext.spec, saveExact: installContext.saveExact, exempt: true });
-      /** openTask 字段配置 */
       openTask(r.taskId, installContext);
-    // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
-      /** showToast 字段配置 */
       showToast(e instanceof Error ? e.message : String(e), 'error');
-    // 无论是否发生异常都执行收尾清理逻辑
     } finally {
-      /** setBusyRetry 字段配置 */
       setBusyRetry(false);
     }
   };
 
-  // 局部变量 statusText 用于当前步骤处理
   const statusText = !task ? t('loading') : task.status === 'running' ? '进行中' : task.status === 'success' ? '成功' : task.status === 'cancelled' ? '已取消' : '失败';
-  // 处理结果对象，供后续处理使用
   const result = (task?.result || {}) as Record<string, unknown>;
-  // 局部变量 failedList 用于当前步骤处理
   const failedList = Array.isArray(result.failed) ? (result.failed as { name?: string; target?: string; reason: string }[]) : [];
-  // 局部变量 strategyReport 用于当前步骤处理
   const strategyReport = result.strategyReport as { replaced?: { name: string; from: string; to: string }[]; disabled?: string[] } | undefined;
-  // 局部变量 pendingBuilds 用于当前步骤处理
   const pendingBuilds = Array.isArray(result.pendingBuilds) ? (result.pendingBuilds as string[]) : [];
-  // 局部变量 incompatible 用于当前步骤处理
   const incompatible = result.code === 'incompatible-version' && installContext !== null;
 
-  /** return  字段配置 */
   return (
     <Modal
       open={Boolean(taskId)}

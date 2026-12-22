@@ -1,4 +1,5 @@
 #!/bin/sh
+# 容器入口：恢复预装 DSH、把 /root 持久化项链接到 /data/home 后启动主进程
 set -eu
 
 DATA_DIR="${DATA_DIR:-/data}"
