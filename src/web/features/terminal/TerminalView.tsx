@@ -46,6 +46,8 @@ export function TerminalView(props: TerminalViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   // 局部变量 wsRef 用于当前步骤处理
   const wsRef = useRef<WebSocket | null>(null);
+  // 局部变量 connectRef 用于当前步骤处理
+  const connectRef = useRef<(() => void) | null>(null);
   // 局部变量 fitRef 用于当前步骤处理
   const fitRef = useRef<FitAddon | null>(null);
   // 局部变量 termRef 用于当前步骤处理
@@ -138,6 +140,10 @@ export function TerminalView(props: TerminalViewProps) {
             /** if  字段配置 */
             if (isNewSession) {
               term.clear();
+            // 上方条件不满足时执行备选分支处理
+            } else {
+              // 重连已有会话时先清空本地终端，再等待服务端缓冲重放，避免画面重复
+              term.reset();
             }
             callbacksRef.current.onReady(tabKey, msg.id, msg.cwd || cwdRef.current);
             // 条件满足时执行对应分支处理
@@ -179,6 +185,7 @@ export function TerminalView(props: TerminalViewProps) {
 
     /** connect 字段配置 */
     connect();
+    connectRef.current = connect;
     // 局部变量 disposable 用于当前步骤处理
     const disposable = term.onData((data: string) => {
       // 局部变量 sid 用于当前步骤处理
@@ -217,6 +224,7 @@ export function TerminalView(props: TerminalViewProps) {
     /** return  字段配置 */
     return () => {
       disposed = true;
+      connectRef.current = null;
       window.removeEventListener('resize', handleResize);
       disposable.dispose();
       ws?.close();
@@ -225,7 +233,7 @@ export function TerminalView(props: TerminalViewProps) {
     };
   }, [tabKey]);
 
-  // 切换标签可见性或会话回填后刷新 fit 尺寸与重连断开连接
+  // 切换标签可见性或会话回填后刷新 fit 尺寸，连接断开时自动重连
   /** useEffect 字段配置 */
   useEffect(() => {
     // 条件满足时执行对应分支处理
@@ -237,10 +245,16 @@ export function TerminalView(props: TerminalViewProps) {
         // 尝试执行下方操作，异常时交由捕获块处理
         try { fitRef.current?.fit(); } catch { }
       }, 50);
+      // 局部变量 ws 用于当前步骤处理
+      const ws = wsRef.current;
+      // 条件满足时执行对应分支处理
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+        connectRef.current?.();
+      }
     }
   }, [visible, sessionId]);
-
-  // 当指定 sessionId 已存在但当前连接断开时，由外层 key 或页面重连按钮处理；此处保持轻量无副作用
 
   /** return  字段配置 */
   return (

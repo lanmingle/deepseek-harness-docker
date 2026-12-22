@@ -52,7 +52,14 @@ export function OverviewPage() {
     };
     void load();
     // 当前语句或控制分支的作用说明
-    const timer = setInterval(() => { void load(); }, 6000);
+    const timer = setInterval(() => {
+      // 页面处于后台隐藏状态时跳过本轮采样，减少无效请求与 /proc 扫描
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (document.visibilityState === 'visible') {
+        void load();
+      }
+    }, 6000);
     /** return  字段配置 */
     return () => { cancelled = true; clearInterval(timer); };
   }, []);

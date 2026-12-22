@@ -6,7 +6,7 @@ import path from 'node:path';
 import { describe, it, expect, beforeEach, afterEach } from '@rstest/core';
 
 import { reloadConfig } from '../src/server/config';
-import { createCustomProfile, updateCustomProfile, deleteCustomProfile, listCustomProfiles, resolveProfileKey } from '../src/server/tool-configs';
+import { createCustomProfile, updateCustomProfile, deleteCustomProfile, listCustomProfiles, resolveProfileKey, saveToolProfile } from '../src/server/tool-configs';
 
 // 局部变量 tmp 用于当前步骤处理
 let tmp: string;
@@ -58,5 +58,22 @@ describe('tool-configs custom CRUD', () => {
   it('拒绝非绝对路径的自定义配置路径', () => {
     /** expect 字段配置 */
     expect(() => createCustomProfile({ name: 'bad', path: 'relative/file.txt' })).toThrow(/绝对路径/);
+  });
+
+  /** it 字段配置 */
+  it('保存软链配置文件时写入真实目标并保留软链', () => {
+    // 目标真实文件与指向它的软链路径
+    const realFile = path.join(tmp, 'real-gitconfig');
+    fs.writeFileSync(realFile, '[user]\n\tname = old\n', 'utf8');
+    // 局部变量 linkPath 用于当前步骤处理
+    const linkPath = path.join(tmp, 'link-gitconfig');
+    fs.symlinkSync(realFile, linkPath);
+    // 元数据信息对象，供后续处理使用
+    const meta = createCustomProfile({ name: '软链配置', path: linkPath, note: '' });
+    /** saveToolProfile 字段配置 */
+    saveToolProfile(`custom:${meta.id}`, '[user]\n\tname = updated\n');
+    // 软链本身仍存在且指向原目标，真实文件内容已更新
+    expect(fs.lstatSync(linkPath).isSymbolicLink()).toBe(true);
+    expect(fs.readFileSync(realFile, 'utf8')).toContain('updated');
   });
 });

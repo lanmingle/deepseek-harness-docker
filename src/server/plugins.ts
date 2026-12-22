@@ -600,7 +600,15 @@ const runOfficialCli = async (params: RunOfficialCliOptions): Promise<{ code: nu
     /** handle 函数的业务处理逻辑。
      * @param l l 入参
      */
-    onLine: (l) => lines.push(l),
+    onLine: (l) => {
+      lines.push(l);
+      // 仅保留尾部输出，避免长时间安装任务的日志数组无限膨胀占用内存
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (lines.length > 4000) {
+        lines.splice(0, lines.length - 3000);
+      }
+    },
   } });
   return { code, output: lines.join('\n') };
 };
@@ -861,8 +869,10 @@ export const removePluginsOnHome = async (params: RemovePluginsOnHomeOptions): P
 /** 写入或更新对应的setToggleBundles配置与数据。
  * @param home DSH 环境数据目录路径
  * @param changes changes 入参
+ * @param protectedNames 服务端计算得到的受保护核心包名列表
+ * @returns 处理结果
  */
-export const setToggleBundles = (home: string, changes: { name: string; enabled: boolean; kind?: string }[]): { rejected: string[] } => {
+export const setToggleBundles = (home: string, changes: { name: string; enabled: boolean; kind?: string }[], protectedNames: string[] = []): { rejected: string[] } => {
   // 当前配置文件内容对象，供后续处理使用
   const m = readManifest(home);
   // 条件满足时执行对应分支处理
@@ -875,14 +885,22 @@ export const setToggleBundles = (home: string, changes: { name: string; enabled:
   const rejected: string[] = [];
   // 局部变量 bundles 用于当前步骤处理
   let bundles = getBundles(m);
+  // 局部变量 protectedSet 用于当前步骤处理
+  const protectedSet = new Set([...protectedNames, ...FALLBACK_PROTECTED]);
   // 遍历集合逐项处理
   // 控制分支处理说明
   /** for  字段配置 */
   for (const ch of changes) {
-    // 条件满足时执行对应分支处理
+    // 忽略结构无效的开关项，避免写入异常包名
     // 控制分支处理说明
     /** if  字段配置 */
-    if (ch.kind === 'core') {
+    if (!ch || typeof ch.name !== 'string' || !ch.name.trim()) {
+      continue;
+    }
+    // 核心组件不可禁用：同时依据客户端 kind 与服务端保护集判定，不信任单一客户端字段
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (ch.kind === 'core' || protectedSet.has(ch.name)) {
       // 条件满足时执行对应分支处理
       // 控制分支处理说明
       /** if  字段配置 */
@@ -942,6 +960,7 @@ for (const k of keys) {
   }
 }
 doc.allowBuilds = nextBuilds;
+fs.mkdirSync(path.dirname(file), { recursive: true });
 fs.writeFileSync(file, YAML.stringify(doc), 'utf8');
 };
 
@@ -985,6 +1004,16 @@ export const addUserConfigOverrides = (home: string, overrides: { id: string; co
     kept.push({ id: ov.id, config: ov.config });
   }
   fs.writeFileSync(file, YAML.stringify(kept), 'utf8');
+};
+
+/** 返回指定 DSH 版本受保护的核心 bundle 包名列表，供服务端禁用保护校验使用。
+ * @param dshVersion 目标 DSH 版本号
+ * @returns 受保护包名列表
+ */
+export const getProtectedBundleNames = async (dshVersion: string): Promise<string[]> => {
+  // 局部变量 meta 用于当前步骤处理
+  const meta = await loadOfficialMeta(dshVersion);
+  return Array.from(new Set([...meta.protectedPlugins, ...FALLBACK_PROTECTED]));
 };
 
 /** applyStrategyOnHome 函数的具名参数选项。 */

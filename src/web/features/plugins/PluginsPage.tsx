@@ -48,24 +48,31 @@ export function PluginsPage() {
 
   // 局部变量 load 用于当前步骤处理
   const load = useCallback(async (): Promise<void> => {
-    // 局部变量 e 用于当前步骤处理
-    const e = await request<{ items: EnvInfo[] }>('/envs');
-    // 列表数据集合，供后续处理使用
-    const list = e.items || [];
-    /** setEnvs 字段配置 */
-    setEnvs(list);
-    // 局部变量 currentId 用于当前步骤处理
-    const currentId = envId && list.some((x) => x.id === envId) ? envId : (list.find((x) => x.isCurrent)?.id || list[0]?.id || '');
-    // 条件满足时执行对应分支处理
-    // 控制分支处理说明
-    /** if  字段配置 */
-    if (currentId) {
-      /** setEnvId 字段配置 */
-      setEnvId(currentId);
-      // 目标路径或参数对象，供后续处理使用
-      const p = await request<PluginsPayload>(`/plugins?envId=${encodeURIComponent(currentId)}`);
-      /** setData 字段配置 */
-      setData(p);
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try {
+      // 局部变量 e 用于当前步骤处理
+      const e = await request<{ items: EnvInfo[] }>('/envs');
+      // 列表数据集合，供后续处理使用
+      const list = e.items || [];
+      /** setEnvs 字段配置 */
+      setEnvs(list);
+      // 局部变量 currentId 用于当前步骤处理
+      const currentId = envId && list.some((x) => x.id === envId) ? envId : (list.find((x) => x.isCurrent)?.id || list[0]?.id || '');
+      // 条件满足时执行对应分支处理
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (currentId) {
+        /** setEnvId 字段配置 */
+        setEnvId(currentId);
+        // 目标路径或参数对象，供后续处理使用
+        const p = await request<PluginsPayload>(`/plugins?envId=${encodeURIComponent(currentId)}`);
+        /** setData 字段配置 */
+        setData(p);
+      }
+    // 捕获上方操作抛出的异常并执行恢复或错误处理
+    } catch (err: unknown) {
+      /** showToast 字段配置 */
+      showToast(err instanceof Error ? err.message : String(err), 'error');
     }
   }, [envId]);
 
@@ -86,9 +93,12 @@ export function PluginsPage() {
     // 尝试执行下方操作，异常时交由捕获块处理
     try {
       // 调用返回的结果对象，供后续处理使用
-      const r = await request<{ taskId: string }>('/plugins/install', { method: 'POST', body: { envId, spec: spec.trim(), saveExact: !spec.includes('@', spec.startsWith('@') ? 1 : 0) } });
+      // 局部变量 saveExact 用于当前步骤处理
+      const saveExact = !spec.includes('@', spec.startsWith('@') ? 1 : 0);
+      // 局部变量 r 用于当前步骤处理
+      const r = await request<{ taskId: string }>('/plugins/install', { method: 'POST', body: { envId, spec: spec.trim(), saveExact } });
       /** openTask 字段配置 */
-      openTask(r.taskId, { envId, spec: spec.trim(), saveExact: true });
+      openTask(r.taskId, { envId, spec: spec.trim(), saveExact });
       /** setSpec 字段配置 */
       setSpec('');
     // 捕获上方操作抛出的异常并执行恢复或错误处理
@@ -105,9 +115,19 @@ export function PluginsPage() {
   const handleToggle = async (item: PluginItem): Promise<void> => {
     // 尝试执行下方操作，异常时交由捕获块处理
     try {
-      await request('/plugins/toggle', { method: 'POST', body: { envId, changes: [{ name: item.name, enabled: !item.enabled, kind: item.kind }] } });
+      // 局部变量 r 用于当前步骤处理
+      const r = await request<{ rejected?: string[]; restartRequired?: boolean }>('/plugins/toggle', { method: 'POST', body: { envId, changes: [{ name: item.name, enabled: !item.enabled, kind: item.kind }] } });
+      // 被核心保护拒绝时提示失败，不显示成功
+      // 条件满足时执行对应分支处理
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (r.rejected?.includes(item.name)) {
+        /** showToast 字段配置 */
+        showToast(`${item.name} 受核心保护，不可禁用`, 'error');
+        return;
+      }
       /** showToast 字段配置 */
-      showToast(`${item.name} 已${item.enabled ? '禁用' : '启用'}（重启对应环境后完全生效）`);
+      showToast(`${item.name} 已${item.enabled ? '禁用' : '启用'}${r.restartRequired ? '（重启对应环境后完全生效）' : ''}`);
       await load();
     // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
@@ -130,9 +150,17 @@ export function PluginsPage() {
       return;
     }
     // 调用返回的结果对象，供后续处理使用
-    const r = await request<{ taskId: string }>('/plugins/remove', { method: 'POST', body: { envId, names: [name] } });
-    /** openTask 字段配置 */
-    openTask(r.taskId);
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try {
+      // 局部变量 r 用于当前步骤处理
+      const r = await request<{ taskId: string }>('/plugins/remove', { method: 'POST', body: { envId, names: [name] } });
+      /** openTask 字段配置 */
+      openTask(r.taskId);
+    // 捕获上方操作抛出的异常并执行恢复或错误处理
+    } catch (e: unknown) {
+      /** showToast 字段配置 */
+      showToast(e instanceof Error ? e.message : String(e), 'error');
+    }
   };
 
   /** handleBatch 处理逻辑。
@@ -145,11 +173,19 @@ export function PluginsPage() {
     /** if  字段配置 */
     if (!selected.length) { showToast('请先勾选第三方插件', 'error'); return; }
     // 调用返回的结果对象，供后续处理使用
-    const r = await request<{ taskId: string }>('/plugins/batch', { method: 'POST', body: { envId, action, names: selected } });
-    /** setSelected 字段配置 */
-    setSelected([]);
-    /** openTask 字段配置 */
-    openTask(r.taskId);
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try {
+      // 局部变量 r 用于当前步骤处理
+      const r = await request<{ taskId: string }>('/plugins/batch', { method: 'POST', body: { envId, action, names: selected } });
+      /** setSelected 字段配置 */
+      setSelected([]);
+      /** openTask 字段配置 */
+      openTask(r.taskId);
+    // 捕获上方操作抛出的异常并执行恢复或错误处理
+    } catch (e: unknown) {
+      /** showToast 字段配置 */
+      showToast(e instanceof Error ? e.message : String(e), 'error');
+    }
   };
 
   /** handleSafeMode 处理逻辑。
@@ -171,10 +207,18 @@ export function PluginsPage() {
       }
     }
     // 调用返回的结果对象，供后续处理使用
-    const r = await request<{ count?: number }>('/plugins/safe-mode', { method: 'POST', body: { envId, mode } });
-    /** showToast 字段配置 */
-    showToast(mode === 'disable' ? `已停用 ${r.count || 0} 个第三方插件` : `已恢复 ${r.count || 0} 个插件选择`, 'success');
-    await load();
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try {
+      // 局部变量 r 用于当前步骤处理
+      const r = await request<{ count?: number }>('/plugins/safe-mode', { method: 'POST', body: { envId, mode } });
+      /** showToast 字段配置 */
+      showToast(mode === 'disable' ? `已停用 ${r.count || 0} 个第三方插件` : `已恢复 ${r.count || 0} 个插件选择`, 'success');
+      await load();
+    // 捕获上方操作抛出的异常并执行恢复或错误处理
+    } catch (e: unknown) {
+      /** showToast 字段配置 */
+      showToast(e instanceof Error ? e.message : String(e), 'error');
+    }
   };
 
   // 局部变量 thirdFiltered 用于当前步骤处理
@@ -247,10 +291,17 @@ export function PluginsPage() {
               if (!specs.length) {
                 return;
               }
-              // 调用返回的结果对象，供后续处理使用
-              const r = await request<{ taskId: string }>('/plugins/install-batch', { method: 'POST', body: { envId, specs } });
-              /** openTask 字段配置 */
-              openTask(r.taskId);
+              // 尝试执行下方操作，异常时交由捕获块处理
+              try {
+                // 局部变量 r 用于当前步骤处理
+                const r = await request<{ taskId: string }>('/plugins/install-batch', { method: 'POST', body: { envId, specs } });
+                /** openTask 字段配置 */
+                openTask(r.taskId);
+              // 捕获上方操作抛出的异常并执行恢复或错误处理
+              } catch (e: unknown) {
+                /** showToast 字段配置 */
+                showToast(e instanceof Error ? e.message : String(e), 'error');
+              }
             }}>批量安装</Button>
           </div>
         </details>

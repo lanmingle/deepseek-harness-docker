@@ -6,7 +6,7 @@ import path from 'node:path';
 import { describe, it, expect, beforeEach, afterEach } from '@rstest/core';
 
 import { getConfig, reloadConfig } from '../src/server/config';
-import { envHome, profileDirOf, cloneHome, writeEnvMeta, dshBinPath, listPrograms, removePrograms, moveEnvToBackup, listBackups, removeBackups, allocateEnvId, dirSizeBytes } from '../src/server/versions';
+import { envHome, profileDirOf, cloneHome, writeEnvMeta, dshBinPath, listPrograms, removePrograms, moveEnvToBackup, listBackups, removeBackups, allocateEnvId, dirSizeBytes, hasDshProgram } from '../src/server/versions';
 
 // 局部变量 root 用于当前步骤处理
 let root: string;
@@ -149,6 +149,20 @@ describe('versions & programs', () => {
     expect(id).not.toBe('0.3.0-rc.4');
     /** expect 字段配置 */
     expect(getConfig().environments['0.3.0-rc.4']).toBeDefined();
+  });
+
+  /** it 字段配置 */
+  it('hasDshProgram 对非法版本名返回 false 且预装版本不可删除', () => {
+    /** expect 字段配置 */
+    expect(hasDshProgram('bad version')).toBe(false);
+    /** expect 字段配置 */
+    expect(hasDshProgram('../escape')).toBe(false);
+    // 局部变量 r 用于当前步骤处理
+    const r = removePrograms(['0.3.0-rc.4']);
+    /** expect 字段配置 */
+    expect(r.failed.length).toBe(1);
+    /** expect 字段配置 */
+    expect(fs.existsSync(dshBinPath('0.3.0-rc.4'))).toBe(true);
   });
 
   /** it 字段配置 */

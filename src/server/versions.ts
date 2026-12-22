@@ -120,7 +120,7 @@ export const presetVersion = (): string => {
   // 尝试执行下方操作，异常时交由捕获块处理
   try {
     // 局部变量 dirs 用于当前步骤处理
-    const dirs = fs.readdirSync(paths.dshInstallDir).filter((d) => !d.startsWith('.') && hasDshProgram(d));
+    const dirs = fs.readdirSync(paths.dshInstallDir).filter((d) => !d.startsWith('.') && isSafeSegment(d) && hasDshProgram(d));
     return dirs[0] || '';
   // 捕获上方操作抛出的异常并执行恢复或错误处理
   } catch { return ''; }
@@ -169,7 +169,13 @@ export const dshEntryJs = (ver: string): string => {
  * @returns 处理结果
  */
 export const hasDshProgram = (ver: string): boolean => {
-  return Boolean(ver && fs.existsSync(dshEntryJs(ver)));
+  // 非法版本目录名直接判定为未安装，避免上层列表接口因异常不可用
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (!ver || !isSafeSegment(ver)) {
+    return false;
+  }
+  return Boolean(fs.existsSync(dshEntryJs(ver)));
 };
 
 /** 确保镜像预装版本在运行目录中存在，被外部挂载卷覆盖时自动从 /app/preset-dsh 恢复。
@@ -469,6 +475,12 @@ export const removePrograms = (dirNames: string[]): { succeeded: string[]; faile
       /** if  字段配置 */
       if (!isSafeSegment(name)) {
         throw new Error('非法目录名');
+      }
+      // 预装版本承担运行回退职责，禁止删除
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (name === presetVersion()) {
+        throw new Error('预装版本不可删除');
       }
       // 局部变量 usedBy 用于当前步骤处理
       const usedBy = envsUsingVersion(name);

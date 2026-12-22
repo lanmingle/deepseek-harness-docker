@@ -60,7 +60,18 @@ const redirect = (res: http.ServerResponse, location: string): void => {
  */
 const serveAsset = (res: http.ServerResponse, urlPath: string): void => {
   // 局部变量 rel 用于当前步骤处理
-  const rel = decodeURIComponent(urlPath).replace(/^\/+/, '');
+  let rel = '';
+  // 路径解码失败时直接返回 400，避免异常穿透导致进程退出
+  // 控制分支处理说明
+  /** try  字段配置 */
+  try {
+    rel = decodeURIComponent(urlPath).replace(/^\/+/, '');
+  // 捕获上方操作抛出的异常并执行恢复或错误处理
+  } catch {
+    res.writeHead(400);
+    res.end('Bad Request');
+    return;
+  }
   // 局部变量 base 用于当前步骤处理
   const base = path.resolve(paths.publicDir);
   // 文件或目录完整路径，供后续处理使用
@@ -81,7 +92,14 @@ const serveAsset = (res: http.ServerResponse, urlPath: string): void => {
     // 局部变量 cache 用于当前步骤处理
     const cache = rel.startsWith('static/') || rel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache';
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': cache });
-    fs.createReadStream(full).pipe(res);
+    // 局部变量 stream 用于当前步骤处理
+    const stream = fs.createReadStream(full);
+    // 读取流异常时结束响应，避免未监听的 error 事件使进程崩溃
+    // 控制分支处理说明
+    /** on  字段配置 */
+    stream.on('error', () => { try { res.end(); } catch { } });
+    /** pipe 字段配置 */
+    stream.pipe(res);
   });
 };
 
@@ -106,7 +124,16 @@ const serveStartingPage = (res: http.ServerResponse): void => {
 const isPublicPrefix = (pathname: string): boolean => {
   // 局部变量 prefixes 用于当前步骤处理
   const prefixes = getConfig().publicPathPrefixes || [];
-  return prefixes.some((p) => p !== '/' && pathname.startsWith(p));
+  return prefixes.some((p) => {
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (!p || p === '/') {
+      return false;
+    }
+    // 局部变量 clean 用于当前步骤处理
+    const clean = p.endsWith('/') ? p.slice(0, -1) : p;
+    return pathname === clean || pathname.startsWith(clean + '/');
+  });
 };
 
 // 局部变量 app 用于当前步骤处理
@@ -114,8 +141,12 @@ const app = createAdminApp();
 // 局部变量 honoListener 用于当前步骤处理
 const honoListener = getRequestListener(app.fetch);
 
-// 局部变量 server 用于当前步骤处理
-const server = http.createServer(async (req, res) => {
+/** handleHttpRequest 处理逻辑。
+ * @param req HTTP 请求对象
+ * @param res HTTP 响应对象
+ * @returns 处理结果
+ */
+const handleHttpRequest = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
   // 局部变量 u 用于当前步骤处理
   let u: URL;
   // 尝试执行下方操作，异常时交由捕获块处理
@@ -190,7 +221,12 @@ const server = http.createServer(async (req, res) => {
           'Content-Length': fs.statSync(full).size,
           'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(base)}`,
         });
-        fs.createReadStream(full).pipe(res);
+        // 局部变量 stream 用于当前步骤处理
+        const stream = fs.createReadStream(full);
+        /** on 字段配置 */
+        stream.on('error', () => { try { res.end(); } catch { } });
+        /** pipe 字段配置 */
+        stream.pipe(res);
       // 捕获上方操作抛出的异常并执行恢复或错误处理
       } catch (e) {
         /** sendJson 字段配置 */
@@ -206,18 +242,41 @@ const server = http.createServer(async (req, res) => {
       // 控制分支处理说明
       /** if  字段配置 */
       if (!checkSessionHeaders(req.headers)) { sendJson(res, 401, { ok: false, error: '未登录' }); return; }
-      // 局部变量 file 用于当前步骤处理
-      const file = paths.dshLogFile;
-      // 条件满足时执行对应分支处理
+      // 日志下载整体包裹异常处理，避免文件轮转或读取失败导致未捕获异常
       // 控制分支处理说明
-      /** if  字段配置 */
-      if (!fs.existsSync(file)) { sendJson(res, 404, { ok: false, error: '日志文件不存在' }); return; }
-      res.writeHead(200, {
-        'Content-Type': 'text/plain; charset=utf-8',
-        'Content-Length': fs.statSync(file).size,
-        'Content-Disposition': 'attachment; filename="dsh.log"',
-      });
-      fs.createReadStream(file).pipe(res);
+      /** try  字段配置 */
+      try {
+        // 局部变量 file 用于当前步骤处理
+        const file = paths.dshLogFile;
+        // 条件满足时执行对应分支处理
+        // 控制分支处理说明
+        /** if  字段配置 */
+        if (!fs.existsSync(file)) { sendJson(res, 404, { ok: false, error: '日志文件不存在' }); return; }
+        res.writeHead(200, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Content-Length': fs.statSync(file).size,
+          'Content-Disposition': 'attachment; filename="dsh.log"',
+        });
+        // 局部变量 stream 用于当前步骤处理
+        const stream = fs.createReadStream(file);
+        /** on 字段配置 */
+        stream.on('error', () => { try { res.end(); } catch { } });
+        /** pipe 字段配置 */
+        stream.pipe(res);
+      // 捕获上方操作抛出的异常并执行恢复或错误处理
+      } catch (e) {
+        // 条件满足时执行对应分支处理
+        // 控制分支处理说明
+        /** if  字段配置 */
+        if (!res.headersSent) {
+          /** sendJson 字段配置 */
+          sendJson(res, 500, { ok: false, error: (e instanceof Error ? e.message : String(e)) });
+        }
+        else {
+          // 当前语句或控制分支的作用说明
+          try { res.end(); } catch { }
+        }
+      }
       return;
     }
     // 尝试执行下方操作，异常时交由捕获块处理
@@ -251,7 +310,7 @@ const server = http.createServer(async (req, res) => {
     /** if  字段配置 */
     if (wantsHtml) {
       /** redirect 字段配置 */
-      redirect(res, '/__admin/login?redirect=' + encodeURIComponent(req.url || '/'));
+      redirect(res, '/__admin/login?from=' + encodeURIComponent(req.url || '/'));
     }
     else {
       /** sendJson 字段配置 */
@@ -300,6 +359,27 @@ const server = http.createServer(async (req, res) => {
     } catch { }
   }
   proxy.web(req, res);
+};
+
+// 局部变量 server 用于当前步骤处理
+const server = http.createServer((req, res) => {
+  // 统一兜底捕获异步处理中的未预期异常，避免未处理拒绝导致管理进程退出
+  // 控制分支处理说明
+  /** catch 字段配置 */
+  void handleHttpRequest(req, res).catch((e) => {
+    console.error('[manager] 请求处理异常:', e instanceof Error ? e.message : String(e));
+    // 条件满足时执行对应分支处理
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (!res.headersSent) {
+      // 尝试补发 500 响应，发送失败时忽略
+      try { sendJson(res, 500, { ok: false, error: '内部服务异常' }); } catch { }
+    }
+    else {
+      // 当前语句或控制分支的作用说明
+      try { res.end(); } catch { }
+    }
+  });
 });
 
 server.on('upgrade', (req, socket, head) => {

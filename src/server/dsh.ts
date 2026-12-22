@@ -30,6 +30,8 @@ let lastExit: string | null = null;
 let launchToken: string | null = null;
 // 局部变量 tokenSource 用于当前步骤处理
 let tokenSource: string | null = null;
+// 局部变量 tokenFileCheckedAt 用于当前步骤处理
+let tokenFileCheckedAt = 0;
 // 局部变量 stoppingIntentional 用于当前步骤处理
 let stoppingIntentional = false;
 
@@ -80,6 +82,11 @@ const openLogStream = (): void => {
     }
     logWrittenBytes = fs.existsSync(paths.dshLogFile) ? fs.statSync(paths.dshLogFile).size : 0;
     logStream = fs.createWriteStream(paths.dshLogFile, { flags: 'a' });
+    // 监听写入流错误（如磁盘写满或卷只读），避免未捕获 error 事件使管理进程退出
+    logStream.on('error', (err) => {
+      console.error('[manager] DSH 日志写入流异常:', err.message);
+      logStream = null;
+    });
   // 捕获上方操作抛出的异常并执行恢复或错误处理
   } catch (e) {
     logStream = null;
@@ -188,6 +195,13 @@ export const getToken = (): { token: string | null; source: string | null } => {
   if (launchToken) {
     return { token: launchToken, source: tokenSource || 'log' };
   }
+  // 上次日志探针未命中后的短窗口内跳过重复同步读取，降低页面请求开销
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (Date.now() - tokenFileCheckedAt < 3000) {
+    return { token: null, source: null };
+  }
+  tokenFileCheckedAt = Date.now();
   // 尝试执行下方操作，异常时交由捕获块处理
   try {
     // 文件或进程状态信息，供后续处理使用
@@ -303,6 +317,7 @@ export const startProcessNow = async (opts: { envId: string; entryJs: string; ho
   tailBuf = '';
   launchToken = process.env.DSH_TOKEN?.trim() || null;
   tokenSource = launchToken ? 'env' : null;
+  tokenFileCheckedAt = 0;
   httpReady = false;
   stoppingIntentional = false;
   state = 'starting';
@@ -352,20 +367,53 @@ export const startProcessNow = async (opts: { envId: string; entryJs: string; ho
   proc = child;
 
   /** onData 函数的业务处理逻辑。
-   * @param d d 入参
+   * @param level 日志来源级别
+   * @param d 数据块内容
    */
-  const onData = (d: Buffer) => {
-    /** String 字段配置 */
-    String(d).split('\n').forEach((l) => { if (l.trim()) {
-      /** pushDshLine 字段配置 */
-      pushDshLine(l, 'stdout');
-    } });
+  const lineBuffers: Record<'stdout' | 'stderr', string> = { stdout: '', stderr: '' };
+  /** handleChunk 处理逻辑。
+   * @param level 日志来源级别
+   * @param chunk 原始输出缓冲
+   */
+  const handleChunk = (level: 'stdout' | 'stderr', chunk: Buffer): void => {
+    // 与上次残留拼接后再按换行拆分，避免跨 chunk 断行破坏日志与 launch token 捕获
+    // 控制分支处理说明
+    /** if  字段配置 */
+    lineBuffers[level] += chunk.toString('utf8');
+    // 局部变量 parts 用于当前步骤处理
+    const parts = lineBuffers[level].split('\n');
+    lineBuffers[level] = parts.pop() ?? '';
+    // 遍历集合逐项处理
+    // 控制分支处理说明
+    /** for  字段配置 */
+    for (const l of parts) {
+      // 条件满足时执行对应分支处理
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (l.trim()) {
+        /** pushDshLine 字段配置 */
+        pushDshLine(l, level);
+      }
+    }
   };
-  child.stdout?.on('data', onData);
-  child.stderr?.on('data', (d) => String(d).split('\n').forEach((l) => { if (l.trim()) {
-    /** pushDshLine 字段配置 */
-    pushDshLine(l, 'stderr');
-  } }));
+  child.stdout?.on('data', (d: Buffer) => handleChunk('stdout', d));
+  child.stderr?.on('data', (d: Buffer) => handleChunk('stderr', d));
+  child.on('close', () => {
+    // 进程退出时冲刷尚未以换行结尾的尾部残留
+    // 遍历集合逐项处理
+    // 控制分支处理说明
+    /** for  字段配置 */
+    for (const level of ['stdout', 'stderr'] as const) {
+      // 条件满足时执行对应分支处理
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (lineBuffers[level].trim()) {
+        /** pushDshLine 字段配置 */
+        pushDshLine(lineBuffers[level], level);
+        lineBuffers[level] = '';
+      }
+    }
+  });
 
   child.on('error', (err) => {
     /** pushDshLine 字段配置 */
@@ -428,9 +476,33 @@ export const stopProcessNow = async (): Promise<void> => {
   await new Promise<void>((resolve) => {
     // 局部变量 done 用于当前步骤处理
     let done = false;
+    // 局部变量 killTimer 用于当前步骤处理
+    let killTimer: NodeJS.Timeout | null = null;
+    // 局部变量 finishTimer 用于当前步骤处理
+    let finishTimer: NodeJS.Timeout | null = null;
     /** finish 函数的业务处理逻辑。
      */
-    const finish = () => { if (!done) { done = true; resolve(); } };
+    const finish = () => {
+      // 条件满足时执行对应分支处理
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (!done) {
+        done = true;
+        // 条件满足时执行对应分支处理
+        // 控制分支处理说明
+        /** if  字段配置 */
+        if (killTimer) {
+          clearTimeout(killTimer);
+        }
+        // 条件满足时执行对应分支处理
+        // 控制分支处理说明
+        /** if  字段配置 */
+        if (finishTimer) {
+          clearTimeout(finishTimer);
+        }
+        resolve();
+      }
+    };
     p.once('exit', finish);
     // 尝试执行下方操作，异常时交由捕获块处理
     try {
@@ -445,8 +517,7 @@ export const stopProcessNow = async (): Promise<void> => {
       }
     // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch { try { p.kill('SIGTERM'); } catch { finish(); } }
-    /** setTimeout 字段配置 */
-    setTimeout(() => {
+    killTimer = setTimeout(() => {
       // 尝试执行下方操作，异常时交由捕获块处理
       try {
         // 条件满足时执行对应分支处理
@@ -466,8 +537,9 @@ export const stopProcessNow = async (): Promise<void> => {
       // 捕获上方操作抛出的异常并执行恢复或错误处理
       } catch { }
     }, 8000);
-    /** setTimeout 字段配置 */
-    setTimeout(finish, 10000);
+    killTimer.unref();
+    finishTimer = setTimeout(finish, 10000);
+    finishTimer.unref();
   });
   // 条件满足时执行对应分支处理
   // 控制分支处理说明
@@ -478,6 +550,7 @@ export const stopProcessNow = async (): Promise<void> => {
   state = 'stopped';
   launchToken = process.env.DSH_TOKEN?.trim() || null;
   tokenSource = launchToken ? 'env' : null;
+  tokenFileCheckedAt = 0;
   /** closeLogStream 字段配置 */
   closeLogStream();
   /** publishStatus 字段配置 */

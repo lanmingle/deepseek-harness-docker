@@ -22,17 +22,18 @@ interface TermTab {
   // 配置对象字段项
   /** title 字段说明 */
   title: string;
+  // 配置对象字段项
+  /** nonce 字段说明 */
+  nonce: number;
 }
 
 /** 渲染 TerminalPage 对应的 React 界面组件。
  */
 export function TerminalPage() {
   // 待处理的值，供后续处理使用
-  const [tabs, setTabs] = useState<TermTab[]>([{ key: 't-1', sessionId: null, cwd: '/work', title: '终端 1' }]);
+  const [tabs, setTabs] = useState<TermTab[]>([{ key: 't-1', sessionId: null, cwd: '/work', title: '终端 1', nonce: 0 }]);
   // 待处理的值，供后续处理使用
   const [activeKey, setActiveKey] = useState('t-1');
-  // 待处理的值，供后续处理使用
-  const [reconnectKey, setReconnectKey] = useState(0);
   // 局部变量 pendingCwd 用于当前步骤处理
   const pendingCwd = useFeedbackStore((s) => s.pendingTerminalCwd);
   // 局部变量 setPendingCwd 用于当前步骤处理
@@ -51,7 +52,7 @@ export function TerminalPage() {
     // 键名或索引标识，供后续处理使用
     const key = `t-${Date.now()}`;
     /** setTabs 字段配置 */
-    setTabs((prev) => [...prev, { key, sessionId: null, cwd: pendingCwd, title: pendingCwd.split('/').pop() || '终端' }]);
+    setTabs((prev) => [...prev, { key, sessionId: null, cwd: pendingCwd, title: pendingCwd.split('/').pop() || '终端', nonce: 0 }]);
     /** setActiveKey 字段配置 */
     setActiveKey(key);
   }, [pendingCwd, setPendingCwd]);
@@ -62,7 +63,7 @@ export function TerminalPage() {
     // 键名或索引标识，供后续处理使用
     const key = `t-${Date.now()}`;
     /** setTabs 字段配置 */
-    setTabs((prev) => [...prev, { key, sessionId: null, cwd: '/work', title: `终端 ${prev.length + 1}` }]);
+    setTabs((prev) => [...prev, { key, sessionId: null, cwd: '/work', title: `终端 ${prev.length + 1}`, nonce: 0 }]);
     /** setActiveKey 字段配置 */
     setActiveKey(key);
   };
@@ -103,7 +104,7 @@ export function TerminalPage() {
       // 局部变量 freshKey 用于当前步骤处理
       const freshKey = `t-${Date.now()}`;
       /** setTabs 字段配置 */
-      setTabs([{ key: freshKey, sessionId: null, cwd: '/work', title: '终端 1' }]);
+      setTabs([{ key: freshKey, sessionId: null, cwd: '/work', title: '终端 1', nonce: 0 }]);
       /** setActiveKey 字段配置 */
       setActiveKey(freshKey);
       return;
@@ -122,8 +123,9 @@ export function TerminalPage() {
   /** handleReconnect 处理逻辑。
    */
   const handleReconnect = (): void => {
-    /** setReconnectKey 字段配置 */
-    setReconnectKey((n) => n + 1);
+    // 仅递增当前激活标签的重挂载计数，避免影响其它终端标签
+    /** setTabs 字段配置 */
+    setTabs((prev) => prev.map((t) => (t.key === activeKey ? { ...t, nonce: t.nonce + 1 } : t)));
     /** showToast 字段配置 */
     showToast('正在重新连接当前终端会话...');
   };
@@ -146,7 +148,7 @@ export function TerminalPage() {
       <div className="h-[62vh] min-h-96">
         {tabs.map((tab) => (
           <TerminalView
-            key={`${tab.key}-${reconnectKey}`}
+            key={`${tab.key}-${tab.nonce}`}
             tabKey={tab.key}
             sessionId={tab.sessionId}
             cwd={tab.cwd}

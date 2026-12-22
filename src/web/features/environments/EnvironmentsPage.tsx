@@ -53,12 +53,19 @@ export function EnvironmentsPage() {
 
   // 局部变量 load 用于当前步骤处理
   const load = useCallback(async (): Promise<void> => {
-    // 待处理的值，供后续处理使用
-    const [e, p] = await Promise.all([request<{ items: EnvInfo[] }>('/envs'), request<{ items: ProgramInfo[] }>('/dsh-versions')]);
-    /** setEnvs 字段配置 */
-    setEnvs(e.items || []);
-    /** setPrograms 字段配置 */
-    setPrograms(p.items || []);
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try {
+      // 待处理的值，供后续处理使用
+      const [e, p] = await Promise.all([request<{ items: EnvInfo[] }>('/envs'), request<{ items: ProgramInfo[] }>('/dsh-versions')]);
+      /** setEnvs 字段配置 */
+      setEnvs(e.items || []);
+      /** setPrograms 字段配置 */
+      setPrograms(p.items || []);
+    // 捕获上方操作抛出的异常并执行恢复或错误处理
+    } catch (err: unknown) {
+      /** showToast 字段配置 */
+      showToast(err instanceof Error ? err.message : String(err), 'error');
+    }
   }, []);
 
   /** useEffect 字段配置 */
@@ -122,10 +129,26 @@ export function EnvironmentsPage() {
     if (!ok) {
       return;
     }
-    await request(`/envs/${env.id}`, { method: 'DELETE' });
-    /** showToast 字段配置 */
-    showToast('环境已删除并移入备份', 'success');
-    await load();
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try {
+      // 局部变量 r 用于当前步骤处理
+      const r = await request<{ ok: boolean; failed?: { reason: string }[] }>(`/envs/${env.id}`, { method: 'DELETE' });
+      // 后端业务失败仍返回 HTTP 200，需要检查 ok 字段并提示原因
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (!r.ok) {
+        /** showToast 字段配置 */
+        showToast(r.failed?.[0]?.reason || '删除环境失败', 'error');
+        return;
+      }
+      /** showToast 字段配置 */
+      showToast('环境已删除并移入备份', 'success');
+      await load();
+    // 捕获上方操作抛出的异常并执行恢复或错误处理
+    } catch (err: unknown) {
+      /** showToast 字段配置 */
+      showToast(err instanceof Error ? err.message : String(err), 'error');
+    }
   };
 
   /** handleBatchDelete 处理逻辑。
@@ -144,13 +167,20 @@ export function EnvironmentsPage() {
     if (!ok) {
       return;
     }
-    // 调用返回的结果对象，供后续处理使用
-    const r = await request<{ succeeded: string[]; failed: { reason: string }[] }>('/envs/batch-delete', { method: 'POST', body: { ids: selected, backup: true } });
-    /** showToast 字段配置 */
-    showToast(`批量删除完成：成功 ${r.succeeded.length}，失败 ${r.failed.length}`, r.failed.length ? 'error' : 'success');
-    /** setSelected 字段配置 */
-    setSelected([]);
-    await load();
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try {
+      // 调用返回的结果对象，供后续处理使用
+      const r = await request<{ succeeded: string[]; failed: { reason: string }[] }>('/envs/batch-delete', { method: 'POST', body: { ids: selected, backup: true } });
+      /** showToast 字段配置 */
+      showToast(`批量删除完成：成功 ${r.succeeded.length}，失败 ${r.failed.length}`, r.failed.length ? 'error' : 'success');
+      /** setSelected 字段配置 */
+      setSelected([]);
+      await load();
+    // 捕获上方操作抛出的异常并执行恢复或错误处理
+    } catch (err: unknown) {
+      /** showToast 字段配置 */
+      showToast(err instanceof Error ? err.message : String(err), 'error');
+    }
   };
 
   // 局部变量 filtered 用于当前步骤处理

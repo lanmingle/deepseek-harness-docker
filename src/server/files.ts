@@ -6,8 +6,12 @@ import { HttpError } from './http-error';
 import { paths as appPaths } from './paths';
 import { moveDir } from './versions';
 
-// 禁止删除或重命名的容器关键系统根目录，防止误删破坏运行环境
-const PROTECTED_ROOTS = new Set(['/', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/etc', '/proc', '/sys', '/dev', '/boot', '/run', '/app']);
+// 禁止删除、重命名或写入的容器系统根目录前缀，防止误操作破坏运行环境
+const PROTECTED_SYSTEM_ROOTS = ['/usr', '/bin', '/sbin', '/lib', '/lib64', '/etc', '/proc', '/sys', '/dev', '/boot', '/run', '/app'];
+// 由环境管理、备份与配置模块托管的关键数据目录，禁止通过文件管理直接破坏
+const PROTECTED_MANAGED_ROOTS = ['/data/envs', '/data/backups', '/data/config-backups'];
+// 精确保护的关键路径
+const PROTECTED_EXACT = new Set(['/', '/work', '/data', '/data/config.json']);
 // 在线文本编辑允许的最大文件体积（2MB）
 const MAX_EDIT_BYTES = 2 * 1024 * 1024;
 
@@ -57,10 +61,14 @@ export const resolveSafePath = (input: string | undefined): string => {
  * @param action action 入参
  */
 const assertNotProtected = (full: string, action: string): void => {
-  // 精确命中保护名单或等于 /data 根目录时拒绝操作
+  // 精确命中保护名单、系统根目录子树或托管数据目录子树时拒绝操作
   // 控制分支处理说明
   /** if  字段配置 */
-  if (PROTECTED_ROOTS.has(full) || full === '/data' || full === '/work') {
+  if (
+    PROTECTED_EXACT.has(full)
+    || PROTECTED_SYSTEM_ROOTS.some((root) => full === root || full.startsWith(root + '/'))
+    || PROTECTED_MANAGED_ROOTS.some((root) => full === root || full.startsWith(root + '/'))
+  ) {
     throw new HttpError(403, `禁止对受保护的系统目录执行${action}: ${full}`);
   }
 };
@@ -197,6 +205,8 @@ export const readTextFile = (inputPath: string): { path: string; content: string
 export const writeTextFile = (inputPath: string, content: string, onlyNew = false): { path: string; size: number } => {
   // 文件或目录完整路径，供后续处理使用
   const full = resolveSafePath(inputPath);
+  /** assertNotProtected 字段配置 */
+  assertNotProtected(full, '写入');
   // 条件满足时执行对应分支处理
   // 控制分支处理说明
   /** if  字段配置 */
@@ -237,6 +247,8 @@ export const makeDirectory = (parentPath: string, name: string): { path: string 
   }
   // 目标完整路径，供后续处理使用
   const dest = path.join(dir, cleanName);
+  /** assertNotProtected 字段配置 */
+  assertNotProtected(dest, '新建目录');
   // 条件满足时执行对应分支处理
   // 控制分支处理说明
   /** if  字段配置 */
@@ -258,6 +270,8 @@ export const renameOrMoveEntry = (fromPath: string, toPath: string): { from: str
   const to = resolveSafePath(toPath);
   /** assertNotProtected 字段配置 */
   assertNotProtected(from, '重命名或移动');
+  /** assertNotProtected 字段配置 */
+  assertNotProtected(to, '重命名或移动目标');
   // 条件满足时执行对应分支处理
   // 控制分支处理说明
   /** if  字段配置 */
@@ -322,6 +336,8 @@ export const deleteFileEntries = (inputPaths: string[]): { succeeded: string[]; 
 export const saveUploadedFiles = async (dirPath: string, files: { filename: string; data: Uint8Array }[]): Promise<string[]> => {
   // 目录完整路径，供后续处理使用
   const dir = resolveSafePath(dirPath);
+  /** assertNotProtected 字段配置 */
+  assertNotProtected(dir, '上传写入');
   // 条件满足时执行对应分支处理
   // 控制分支处理说明
   /** if  字段配置 */
@@ -344,6 +360,8 @@ export const saveUploadedFiles = async (dirPath: string, files: { filename: stri
     }
     // 目标完整路径，供后续处理使用
     const dest = path.join(dir, baseName);
+    /** assertNotProtected 字段配置 */
+    assertNotProtected(dest, '上传写入');
     fs.writeFileSync(dest, file.data);
     written.push(dest);
   }

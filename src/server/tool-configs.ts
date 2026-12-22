@@ -252,11 +252,25 @@ export const saveToolProfile = (key: string, content: string): Record<string, un
   preValidateContent(def, content);
   // 局部变量 backup 用于当前步骤处理
   const backup = backupBeforeWrite(key, def.path);
-  fs.mkdirSync(path.dirname(def.path), { recursive: true });
+  // 目标是软链时写入其真实目标，避免原子 rename 覆盖软链本身导致 /root 持久化链接失效
+  // 局部变量 writePath 用于当前步骤处理
+  let writePath = def.path;
+  // 尝试执行下方操作，异常时交由捕获块处理
+  try {
+    // 条件满足时执行对应分支处理
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (fs.lstatSync(def.path).isSymbolicLink()) {
+      writePath = path.resolve(path.dirname(def.path), fs.readlinkSync(def.path));
+    }
+  // 捕获上方操作抛出的异常并执行恢复或错误处理
+  } catch { }
+  fs.mkdirSync(path.dirname(writePath), { recursive: true });
   // 先写同目录临时文件再原子替换，避免写一半损坏
-  const tmpFile = `${def.path}.tmp-${process.pid}`;
+  // 局部变量 tmpFile 用于当前步骤处理
+  const tmpFile = `${writePath}.tmp-${process.pid}`;
   fs.writeFileSync(tmpFile, content, 'utf8');
-  fs.renameSync(tmpFile, def.path);
+  fs.renameSync(tmpFile, writePath);
 
   // SSH 目录与私钥严格设置权限位，避免 ssh 客户端拒绝使用
   // 控制分支处理说明

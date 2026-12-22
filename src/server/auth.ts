@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 
 import { getConfig, updateConfig } from './config';
+import { HttpError } from './http-error';
 
 /** SESSION_COOKIE 函数的业务处理逻辑。
  */
@@ -135,19 +136,19 @@ export const changePassword = (oldPassword: string, newPassword: string): void =
   // 控制分支处理说明
   /** if  字段配置 */
   if (isEnvManaged()) {
-    throw new Error('密码由环境变量 ADMIN_PASSWORD 托管，不能在页面修改');
+    throw new HttpError(403, '密码由环境变量 ADMIN_PASSWORD 托管，不能在页面修改');
   }
   // 条件满足时执行对应分支处理
   // 控制分支处理说明
   /** if  字段配置 */
   if (!checkPassword(oldPassword)) {
-    throw new Error('当前密码不正确');
+    throw new HttpError(400, '当前密码不正确');
   }
   // 条件满足时执行对应分支处理
   // 控制分支处理说明
   /** if  字段配置 */
   if (!newPassword || !newPassword.trim()) {
-    throw new Error('新密码不能为空');
+    throw new HttpError(400, '新密码不能为空');
   }
   /** updateConfig 字段配置 */
   updateConfig((c) => { c.passwordHash = hashPassword(newPassword); });
@@ -159,9 +160,27 @@ export const changePassword = (oldPassword: string, newPassword: string): void =
  * @returns 处理结果
  */
 export const createSession = (): string => {
+  // 局部变量 now 用于当前步骤处理
+  const now = Date.now();
+  // 会话数量较多时批量清理已过期条目，避免长期运行下 Map 无限增长
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (sessions.size > 200) {
+    // 遍历集合逐项处理
+    // 控制分支处理说明
+    /** for  字段配置 */
+    for (const [t, exp] of sessions) {
+      // 过期令牌移除
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (exp < now) {
+        sessions.delete(t);
+      }
+    }
+  }
   // 会话或认证令牌字符串，供后续处理使用
   const token = crypto.randomBytes(32).toString('hex');
-  sessions.set(token, Date.now() + SESSION_TTL_MS);
+  sessions.set(token, now + SESSION_TTL_MS);
   return token;
 };
 

@@ -56,7 +56,8 @@ if [ -n "$PTY_DIR" ]; then
   echo "测试 node-pty 原生模块加载与创建伪终端: $PTY_DIR"
   NODE_PATH="$(dirname "$PTY_DIR")" node -e "const pty=require('node-pty');const p=pty.spawn('/bin/sh',['-c','echo pty_native_ok'],{name:'xterm',cols:80,rows:24});let s='';p.onData(d=>s+=d);p.onExit(e=>{setTimeout(()=>{if(e.exitCode===0&&s.includes('pty_native_ok'))process.exit(0);process.exit(1);},200);});setTimeout(()=>process.exit(1),8000).unref();"
 else
-  echo "警告：未找到 node-pty 目录，跳过 pty 探测测试"
+  echo "缺少 node-pty 目录，PTY 探测无法执行"
+  exit 1
 fi
 
 echo "=== [6/8] Python / pip / venv / uv ==="

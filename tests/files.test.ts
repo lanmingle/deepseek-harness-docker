@@ -5,7 +5,7 @@ import path from 'node:path';
 
 import { describe, it, expect, beforeEach, afterEach } from '@rstest/core';
 
-import { listDirectory, readTextFile, writeTextFile, makeDirectory, renameOrMoveEntry, deleteFileEntries, resolveSafePath } from '../src/server/files';
+import { listDirectory, readTextFile, writeTextFile, makeDirectory, renameOrMoveEntry, deleteFileEntries, resolveSafePath, saveUploadedFiles } from '../src/server/files';
 
 // 局部变量 tmp 用于当前步骤处理
 let tmp: string;
@@ -84,5 +84,22 @@ describe('files manager', () => {
     expect(resolveSafePath('')).toBe(process.env.WORK_DIR);
     /** expect 字段配置 */
     expect(resolveSafePath('/work/a/../b')).toBe('/work/b');
+  });
+
+  /** it 字段配置 */
+  it('禁止写入、上传或删除受保护系统路径与托管数据目录', async () => {
+    /** expect 字段配置 */
+    expect(() => writeTextFile('/etc/passwd', 'x')).toThrow(/受保护/);
+    /** expect 字段配置 */
+    expect(() => writeTextFile('/data/config.json', 'x')).toThrow(/受保护/);
+    /** expect 字段配置 */
+    expect(() => writeTextFile('/data/envs/default/profiles/web/package.json', '{}')).toThrow(/受保护/);
+    // 局部变量 del 用于当前步骤处理
+    const del = deleteFileEntries(['/etc/passwd', '/data/envs', '/data/config.json']);
+    /** expect 字段配置 */
+    expect(del.succeeded.length).toBe(0);
+    await expect(saveUploadedFiles('/etc', [{ filename: 'x.txt', data: new Uint8Array([1]) }])).rejects.toThrow(/受保护/);
+    /** expect 字段配置 */
+    expect(() => renameOrMoveEntry(path.join(process.env.WORK_DIR!, 'a.txt'), '/etc/passwd')).toThrow(/受保护/);
   });
 });

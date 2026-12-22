@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach } from '@rstest/core';
 
 import { getConfig, reloadConfig } from '../src/server/config';
 import { writeManifest, writeBundles, readManifest, getBundles } from '../src/server/plugins';
-import { preflightPlugins, ensureDefaultEnvironment, pluginSafeModeFlow, deleteEnvironments } from '../src/server/services';
+import { preflightPlugins, ensureDefaultEnvironment, pluginSafeModeFlow, deleteEnvironments, resetEnvironmentFlow, editEnvironment } from '../src/server/services';
 import { profileDirOf } from '../src/server/versions';
 import { envHome } from '../src/server/versions';
 
@@ -122,5 +122,15 @@ describe('services orchestration', () => {
     expect(r.failed.length).toBe(1);
     /** expect 字段配置 */
     expect(getConfig().environments.default).toBeDefined();
+  });
+
+  /** it 字段配置 */
+  it('重置环境拒绝自身克隆且编辑环境拒绝非法版本号', () => {
+    /** ensureDefaultEnvironment 字段配置 */
+    ensureDefaultEnvironment();
+    /** expect 字段配置 */
+    expect(() => resetEnvironmentFlow({ envId: 'default', mode: 'clone', sourceEnvId: 'default' })).toThrow(/不能与目标环境相同/);
+    /** expect 字段配置 */
+    expect(() => editEnvironment('default', { dshVersion: 'bad version' })).toThrow(/非法 DSH 版本号/);
   });
 });

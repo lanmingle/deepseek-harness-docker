@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 
 import { Navigate, useLocation } from 'react-router';
 
+import { ROUTER_BASENAME } from '@/config/constants';
 import { request } from '@/shared/api/client';
 
 /** 执行对应的处理逻辑。
@@ -38,7 +39,7 @@ export function RequireAuth(props: RequireAuthProps) {
       } });
     /** return  字段配置 */
     return () => { cancelled = true; };
-  }, [location.key]);
+  }, []);
 
   // 校验中显示居中加载提示避免闪烁
   // 控制分支处理说明
@@ -55,8 +56,8 @@ export function RequireAuth(props: RequireAuthProps) {
   /** if  字段配置 */
   if (state === 'denied') {
     // 局部变量 back 用于当前步骤处理
-    const back = encodeURIComponent(location.pathname + location.search);
-    return <Navigate to={`/login?from=${encodeURIComponent(location.pathname + location.search)}`} replace state={{ from: back }} />;
+    const back = `${ROUTER_BASENAME}${location.pathname}${location.search}`;
+    return <Navigate to={`/login?from=${encodeURIComponent(back)}`} replace />;
   }
 
   return <>{props.children}</>;

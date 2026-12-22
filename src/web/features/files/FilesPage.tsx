@@ -45,6 +45,10 @@ export function FilesPage() {
   // 当前语句或控制分支的作用说明
   const [activeTab, setActiveTab] = useState<string | null>(null);
   // 当前语句或控制分支的作用说明
+  const [dirtyMap, setDirtyMap] = useState<Record<string, boolean>>({});
+  // 当前语句或控制分支的作用说明
+  const [editorRevisions, setEditorRevisions] = useState<Record<string, number>>({});
+  // 当前语句或控制分支的作用说明
   const [dialogFile, setDialogFile] = useState<string | null>(null);
   // 当前语句或控制分支的作用说明
   const [formModal, setFormModal] = useState<{ kind: 'mkdir' | 'touch' | 'rename'; target?: FileEntry; title: string } | null>(null);
@@ -91,10 +95,10 @@ export function FilesPage() {
     setActiveTab(filePath);
   };
 
-  /** closeEditorTab 处理逻辑。
+  /** removeEditorTab 处理逻辑。
    * @param filePath 文件绝对路径
    */
-  const closeEditorTab = (filePath: string): void => {
+  const removeEditorTab = (filePath: string): void => {
     /** setOpenTabs 字段配置 */
     setOpenTabs((prev) => {
       // 当前语句或控制分支的作用说明
@@ -106,6 +110,36 @@ export function FilesPage() {
       }
       return next;
     });
+    /** setDirtyMap 字段配置 */
+    setDirtyMap((prev) => {
+      // 当前语句或控制分支的作用说明
+      const next = { ...prev };
+      delete next[filePath];
+      return next;
+    });
+  };
+
+  /** closeEditorTab 处理逻辑。
+   * @param filePath 文件绝对路径
+   * @returns 处理结果
+   */
+  const closeEditorTab = async (filePath: string): Promise<void> => {
+    // 存在未保存修改时先确认，避免静默丢失内容
+    // 条件满足时执行对应分支处理
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (dirtyMap[filePath]) {
+      // 局部变量 ok 用于当前步骤处理
+      const ok = await confirmAction({ title: '关闭未保存文件', message: `「${baseNameOf(filePath)}」存在未保存修改，确认放弃修改并关闭？`, danger: true });
+      // 条件满足时执行对应分支处理
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (!ok) {
+        return;
+      }
+    }
+    /** removeEditorTab 字段配置 */
+    removeEditorTab(filePath);
   };
 
   /** handleOpenForm 处理逻辑。
@@ -174,11 +208,21 @@ export function FilesPage() {
     }
     // 当前语句或控制分支的作用说明
     try {
-      await request('/files/delete', { method: 'POST', body: { paths: [entry.path] } });
+      // 局部变量 r 用于当前步骤处理
+      const r = await request<{ ok: boolean; failed?: { path: string; reason: string }[] }>('/files/delete', { method: 'POST', body: { paths: [entry.path] } });
+      // 后端业务失败时以 HTTP 200 返回 ok=false，需要显式检查并提示真实原因
+      // 条件满足时执行对应分支处理
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (!r.ok) {
+        /** showToast 字段配置 */
+        showToast(r.failed?.[0]?.reason || '删除失败', 'error');
+        return;
+      }
       /** showToast 字段配置 */
       showToast('已删除', 'success');
-      /** closeEditorTab 字段配置 */
-      closeEditorTab(entry.path);
+      /** removeEditorTab 字段配置 */
+      removeEditorTab(entry.path);
       /** setTreeRefresh 字段配置 */
       setTreeRefresh((n) => n + 1);
       /** if  字段配置 */
@@ -329,7 +373,7 @@ export function FilesPage() {
               {openTabs.map((p) => (
                 <div key={p} className={`flex items-center rounded-md text-xs cursor-pointer ${activeTab === p ? 'bg-white shadow text-blue-700 font-medium' : 'text-slate-600 hover:bg-white/70'}`}>
                   <button type="button" className="px-3 py-1.5 cursor-pointer max-w-48 truncate" title={p} onClick={() => setActiveTab(p)}>{baseNameOf(p)}</button>
-                  <button type="button" aria-label={`关闭标签 ${baseNameOf(p)}`} className="pr-2 text-slate-400 hover:text-red-600 cursor-pointer" onClick={() => closeEditorTab(p)}>×</button>
+                  <button type="button" aria-label={`关闭标签 ${baseNameOf(p)}`} className="pr-2 text-slate-400 hover:text-red-600 cursor-pointer" onClick={() => { void closeEditorTab(p); }}>×</button>
                 </div>
               ))}
             </div>
@@ -339,7 +383,9 @@ export function FilesPage() {
                   key={p}
                   filePath={p}
                   active={activeTab === p}
+                  revision={editorRevisions[p] || 0}
                   onClose={closeEditorTab}
+                  onDirtyChange={(dirty) => setDirtyMap((prev) => (prev[p] === dirty ? prev : { ...prev, [p]: dirty }))}
                   onSaved={() => { if (data) {
                     void loadDir(data.path);
                   } }}
@@ -358,9 +404,20 @@ export function FilesPage() {
           void handleSubmitForm();
         } }} />
       </Modal>
-      <TextFileDialog filePath={dialogFile} onClose={() => setDialogFile(null)} onSaved={async () => { if (data) {
-        await loadDir(data.path);
-      } }} />
+      <TextFileDialog filePath={dialogFile} onClose={() => setDialogFile(null)} onSaved={async () => {
+        // 弹窗保存后递增内联面板版本号，使其重新读取磁盘内容保持两处一致
+        // 条件满足时执行对应分支处理
+        // 控制分支处理说明
+        /** if  字段配置 */
+        if (dialogFile) {
+          /** setEditorRevisions 字段配置 */
+          setEditorRevisions((prev) => ({ ...prev, [dialogFile]: (prev[dialogFile] || 0) + 1 }));
+        }
+        /** if  字段配置 */
+        if (data) {
+          await loadDir(data.path);
+        }
+      }} />
     </div>
   );
 }

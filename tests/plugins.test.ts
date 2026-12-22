@@ -84,8 +84,9 @@ describe('plugins helpers', () => {
     const r = setToggleBundles(home, [
       { name: 'dsh-remote', enabled: false, kind: 'third-party' },
       { name: '@vfvrpq/dsh-file-explorer', enabled: true, kind: 'third-party' },
-      { name: '@deepseek-ai/dsh-web-app', enabled: false, kind: 'core' },
-    ]);
+      // 不传 kind 时也必须依据服务端 protection 集拒绝禁用核心组件
+      { name: '@deepseek-ai/dsh-web-app', enabled: false },
+    ], ['@deepseek-ai/dsh-web-app']);
     /** expect 字段配置 */
     expect(r.rejected).toEqual(['@deepseek-ai/dsh-web-app']);
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用

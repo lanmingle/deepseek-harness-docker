@@ -211,7 +211,8 @@ for (const f of fs.readdirSync(seedHome)) {
 
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
-fs.cpSync(seedHome, path.join(outDir, 'seed'), { recursive: true, dereference: false });
+// 使用 rename/move 而非 cpSync，保留 node_modules 与 /app/pnpm-store 之间的硬链接，避免镜像内双份占用
+moveDir(seedHome, path.join(outDir, 'seed'));
 fs.writeFileSync(path.join(outDir, 'version'), realVersion, 'utf8');
 log(`种子生成完成: ${outDir}/seed，预装 DSH 版本 ${realVersion}，默认插件 ${plugins.length} 个`);
 

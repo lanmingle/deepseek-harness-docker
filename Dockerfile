@@ -117,8 +117,6 @@ COPY scripts/chromium-wrapper.sh /usr/local/bin/chromium
 RUN chmod +x /usr/local/bin/chromium
 
 COPY scripts/fix-musl-binaries.sh /usr/local/bin/fix-musl-binaries.sh
-COPY scripts/verify-env.sh /tmp/verify-env.sh
-RUN bash /tmp/verify-env.sh && rm -f /tmp/verify-env.sh && rm -rf /root/.cache /root/.npm
 
 # 一次性拷入同一输出树（preset-dsh、seed、pnpm-store、version），保留相互之间的硬链接
 COPY --from=dsh-builder /out/app-tree/ /app/
@@ -134,10 +132,14 @@ RUN node -e "import('node-pty').then(m=>{const pty=m.default||m;const p=pty.spaw
     && sh /usr/local/bin/fix-musl-binaries.sh /app/preset-dsh \
     && sh /usr/local/bin/fix-musl-binaries.sh /app/seed
 
+# 工具链与 node-pty 探测放在最终依赖就绪之后执行，确保 PTY 自检真实生效
+COPY scripts/verify-env.sh /tmp/verify-env.sh
+RUN bash /tmp/verify-env.sh && rm -f /tmp/verify-env.sh && rm -rf /root/.cache /root/.npm
+
 COPY --from=web-builder /build/dist/server/server.js /app/server.js
 COPY --from=web-builder /build/dist/public /app/public
 COPY scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh && mkdir -p /data /work /usr/local/opt/dsh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 # 构建期自检：种子启动验证（用 /app/preset-dsh 副本）与入口挂载覆盖自愈 + /root 持久化验证
 COPY scripts/verify-dsh-boot.mjs /tmp/verify-dsh-boot.mjs

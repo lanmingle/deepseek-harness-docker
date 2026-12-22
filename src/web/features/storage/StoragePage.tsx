@@ -30,12 +30,19 @@ export function StoragePage() {
 
   // 局部变量 load 用于当前步骤处理
   const load = useCallback(async (): Promise<void> => {
-    // 待处理的值，供后续处理使用
-    const [o, b] = await Promise.all([request<StorageOverview>('/storage/overview'), request<{ items: BackupItem[] }>('/backups')]);
-    /** setOv 字段配置 */
-    setOv(o);
-    /** setBackups 字段配置 */
-    setBackups(b.items || []);
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try {
+      // 待处理的值，供后续处理使用
+      const [o, b] = await Promise.all([request<StorageOverview>('/storage/overview'), request<{ items: BackupItem[] }>('/backups')]);
+      /** setOv 字段配置 */
+      setOv(o);
+      /** setBackups 字段配置 */
+      setBackups(b.items || []);
+    // 捕获上方操作抛出的异常并执行恢复或错误处理
+    } catch (e: unknown) {
+      /** showToast 字段配置 */
+      showToast(e instanceof Error ? e.message : String(e), 'error');
+    }
   }, []);
 
   /** useEffect 字段配置 */
@@ -99,8 +106,15 @@ export function StoragePage() {
     if (!ok) {
       return;
     }
-    await request(`/backups/${encodeURIComponent(dirName)}`, { method: 'DELETE' });
-    await load();
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try {
+      await request(`/backups/${encodeURIComponent(dirName)}`, { method: 'DELETE' });
+      await load();
+    // 捕获上方操作抛出的异常并执行恢复或错误处理
+    } catch (e: unknown) {
+      /** showToast 字段配置 */
+      showToast(e instanceof Error ? e.message : String(e), 'error');
+    }
   };
 
   /** return  字段配置 */

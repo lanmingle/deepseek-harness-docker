@@ -1,5 +1,4 @@
 // proxy.ts 模块：封装该文件相关的类型、常量与函数实现
-import fs from 'node:fs';
 import http from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
@@ -386,12 +385,4 @@ export const handlePageRequest = async (req: IncomingMessage, res: ServerRespons
   } catch {
     return false;
   }
-};
-
-/** hasLogFile 函数的业务处理逻辑。
- * @returns 处理结果
- */
-export const hasLogFile = (): boolean => {
-  // 尝试执行下方操作，异常时交由捕获块处理
-  try { return fs.existsSync(paths.dshLogFile) && fs.statSync(paths.dshLogFile).size > 0; } catch { return false; }
 };

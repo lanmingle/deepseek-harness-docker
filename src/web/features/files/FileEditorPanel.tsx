@@ -14,10 +14,12 @@ export interface FileEditorPanelProps {
   filePath: string;
   /** 当前标签是否处于激活可见状态 */
   active: boolean;
+  /** 外部触发的重新加载版本号（如弹窗编辑保存后同步刷新） */
+  revision?: number;
   /** 关闭当前编辑器标签回调。
    * @param filePath 文件绝对路径
    */
-  onClose: (filePath: string) => void;
+  onClose: (filePath: string) => void | Promise<void>;
   /** 保存成功后刷新文件列表回调。
    */
   onSaved: () => void;
@@ -25,6 +27,10 @@ export interface FileEditorPanelProps {
    * @param filePath 文件绝对路径
    */
   onOpenModal: (filePath: string) => void;
+  /** 未保存状态变化回调。
+   * @param dirty 是否处于未保存状态
+   */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 /** 渲染内嵌编辑器 FileEditorPanel 组件。
@@ -32,7 +38,7 @@ export interface FileEditorPanelProps {
  */
 export function FileEditorPanel(props: FileEditorPanelProps) {
   // 当前语句或控制分支的作用说明
-  const { filePath, active, onClose, onSaved, onOpenModal } = props;
+  const { filePath, active, revision = 0, onClose, onSaved, onOpenModal, onDirtyChange } = props;
   // 当前语句或控制分支的作用说明
   const [content, setContent] = useState('');
   // 当前语句或控制分支的作用说明
@@ -81,7 +87,7 @@ export function FileEditorPanel(props: FileEditorPanelProps) {
       });
     /** return  字段配置 */
     return () => { cancelled = true; };
-  }, [filePath]);
+  }, [filePath, revision]);
 
   // 当前语句或控制分支的作用说明
   const handleSave = useCallback(async (): Promise<void> => {
@@ -116,6 +122,12 @@ export function FileEditorPanel(props: FileEditorPanelProps) {
   // 当前语句或控制分支的作用说明
   const lineCount = content ? content.split('\n').length : 0;
 
+  // 未保存状态变化时通知外层用于关闭前确认
+  /** useEffect 字段配置 */
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
   /** return  字段配置 */
   return (
     <div className={`${active ? 'block' : 'hidden'} border-t border-line`}>
@@ -129,7 +141,7 @@ export function FileEditorPanel(props: FileEditorPanelProps) {
           <Button size="sm" variant="primary" disabled={saving || !isDirty} onClick={() => { void handleSave(); }}>{saving ? '保存中' : '保存'}</Button>
           <Button size="sm" onClick={() => onOpenModal(filePath)}>放大编辑</Button>
           <a className="px-2 py-1 text-xs rounded-lg border border-slate-300 bg-white hover:bg-slate-50" href={`/__admin/api/files/download?path=${encodeURIComponent(filePath)}`}>下载</a>
-          <Button size="sm" variant="ghost" onClick={() => onClose(filePath)}>关闭</Button>
+          <Button size="sm" variant="ghost" onClick={() => { void onClose(filePath); }}>关闭</Button>
         </div>
       </div>
       {loading && <div className="p-6 text-center text-xs text-slate-400">正在读取文件内容...</div>}

@@ -30,6 +30,9 @@ export function GeneralSettingsPage() {
       setEffective(r.registry.effective);
       /** setPrefixes 字段配置 */
       setPrefixes(r.publicPathPrefixes || []);
+    }).catch((e: unknown) => {
+      /** showToast 字段配置 */
+      showToast(e instanceof Error ? e.message : String(e), 'error');
     });
   }, []);
 
@@ -61,10 +64,17 @@ export function GeneralSettingsPage() {
   const handleTestRegistry = async (): Promise<void> => {
     /** setTestMsg 字段配置 */
     setTestMsg('测试中...');
-    // 调用返回的结果对象，供后续处理使用
-    const r = await request<{ ok: boolean; status?: number; latencyMs: number; error?: string }>('/settings/registry/test', { method: 'POST', body: { registry: registry || effective } });
-    /** setTestMsg 字段配置 */
-    setTestMsg(r.ok ? `连接成功！HTTP ${r.status}，延迟 ${r.latencyMs} ms` : `连接失败：${r.error || ''} (${r.latencyMs}ms)`);
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try {
+      // 调用返回的结果对象，供后续处理使用
+      const r = await request<{ ok: boolean; status?: number; latencyMs: number; error?: string }>('/settings/registry/test', { method: 'POST', body: { registry: registry || effective } });
+      /** setTestMsg 字段配置 */
+      setTestMsg(r.ok ? `连接成功！HTTP ${r.status}，延迟 ${r.latencyMs} ms` : `连接失败：${r.error || ''} (${r.latencyMs}ms)`);
+    // 捕获上方操作抛出的异常并执行恢复或错误处理
+    } catch (e: unknown) {
+      /** setTestMsg 字段配置 */
+      setTestMsg(`连接失败：${e instanceof Error ? e.message : String(e)}`);
+    }
   };
 
   /** handleSavePrefixes 处理逻辑。

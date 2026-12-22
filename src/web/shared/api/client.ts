@@ -66,8 +66,8 @@ export const request = async <T = Record<string, unknown>>(path: string, options
   // 控制分支处理说明
   /** if  字段配置 */
   if (res.status === 401 && path !== '/auth/login' && path !== '/auth/me') {
-    // 会话过期时跳回登录页并保留当前目标地址供回跳
-    window.location.assign(`/__admin/login?from=${encodeURIComponent(window.location.pathname)}`);
+    // 会话过期时跳回登录页并保留当前完整地址供回跳
+    window.location.assign(`/__admin/login?from=${encodeURIComponent(window.location.pathname + window.location.search)}`);
   }
   // 返回或待写入的数据内容，供后续处理使用
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;

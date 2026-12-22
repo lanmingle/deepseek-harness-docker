@@ -3,12 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { Hono } from 'hono';
+import type { Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import semver from 'semver';
 
-import { checkPassword, changePassword, isEnvManaged, createSession, destroySession, clearAllSessions, getSessionTokenFromHeaders, buildSessionCookie, buildClearSessionCookie, checkSessionHeaders } from './auth';
-import { getConfig, updateConfig, registryInfo, defaultRegistry, readJsonSafe } from './config';
-import { getDshStatus, getToken, getRecentLogs } from './dsh';
+import { checkPassword, changePassword, isEnvManaged, createSession, destroySession, getSessionTokenFromHeaders, buildClearSessionCookie, checkSessionHeaders } from './auth';
+import { getConfig, updateConfig, registryInfo, defaultRegistry } from './config';
+import { getDshStatus, getToken, getRecentLogs, isProcessRunningFor } from './dsh';
 import { listDirectory, readTextFile, writeTextFile, makeDirectory, renameOrMoveEntry, deleteFileEntries, saveUploadedFiles } from './files';
 import { HttpError } from './http-error';
 import { paths } from './paths';
@@ -45,6 +47,28 @@ const readHtmlFile = (name: string): string => {
 export const createAdminApp = () => {
   // 局部变量 app 用于当前步骤处理
   const app = new Hono();
+
+  /** 读取 JSON 请求体，解析失败统一返回 400。
+   * @param c Hono 请求上下文
+   * @returns 解析后的 JSON 对象
+   */
+  const readBody = async (c: Context): Promise<Record<string, unknown>> => {
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try {
+      // 局部变量 raw 用于当前步骤处理
+      const raw: unknown = await c.req.json();
+      // 仅接受 JSON 对象，数组与原始值按空对象处理
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        return raw as Record<string, unknown>;
+      }
+      return {};
+    // 捕获上方操作抛出的异常并执行恢复或错误处理
+    } catch {
+      throw new HttpError(400, '请求体不是有效的 JSON');
+    }
+  };
 
   app.post('/__admin/api/auth/login', async (c) => {
     // 解析后的请求体数据，供后续处理使用
@@ -129,7 +153,7 @@ export const createAdminApp = () => {
 
   app.post('/__admin/api/auth/password', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     /** changePassword 字段配置 */
     changePassword(String(b.oldPassword || ''), String(b.newPassword || ''));
     return c.json({ ok: true });
@@ -206,7 +230,7 @@ export const createAdminApp = () => {
 
   app.post('/__admin/api/envs/preflight', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 局部变量 sourceEnvId 用于当前步骤处理
     const sourceEnvId = String(b.sourceEnvId || '');
     // 目标对象或路径，供后续处理使用
@@ -241,24 +265,24 @@ export const createAdminApp = () => {
 
   app.post('/__admin/api/envs', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 局部变量 task 用于当前步骤处理
     const task = createEnvironmentFlow({
       // 配置对象字段项
       /** name 字段配置 */
-      name: b.name,
+      name: typeof b.name === 'string' ? b.name : undefined,
       // 配置对象字段项
       /** dshVersion 字段配置 */
       dshVersion: String(b.dshVersion || ''),
       // 配置对象字段项
       /** workDirMode 字段配置 */
-      workDirMode: b.workDirMode || 'shared',
+      workDirMode: typeof b.workDirMode === 'string' ? b.workDirMode : 'shared',
       // 配置对象字段项
       /** source 字段配置 */
-      source: b.source || 'template',
+      source: b.source === 'clone' || b.source === 'blank' ? b.source : 'template',
       // 配置对象字段项
       /** sourceEnvId 字段配置 */
-      sourceEnvId: b.sourceEnvId,
+      sourceEnvId: typeof b.sourceEnvId === 'string' ? b.sourceEnvId : undefined,
       // 配置对象字段项
       /** includeSessions 字段配置 */
       includeSessions: b.includeSessions !== false,
@@ -267,17 +291,17 @@ export const createAdminApp = () => {
       switchAfter: Boolean(b.switchAfter),
       // 配置对象字段项
       /** pluginStrategy 字段配置 */
-      pluginStrategy: b.pluginStrategy || 'disable',
+      pluginStrategy: b.pluginStrategy === 'replace' || b.pluginStrategy === 'keep' || b.pluginStrategy === 'exempt' ? b.pluginStrategy : 'disable',
       // 配置对象字段项
       /** exemptSpecs 字段配置 */
-      exemptSpecs: Array.isArray(b.exemptSpecs) ? b.exemptSpecs : undefined,
+      exemptSpecs: Array.isArray(b.exemptSpecs) ? b.exemptSpecs.map(String) : undefined,
     });
     return c.json({ ok: true, taskId: task.id });
   });
 
   app.patch('/__admin/api/envs/:id', async (c) => {
     /** editEnvironment 字段配置 */
-    editEnvironment(c.req.param('id'), await c.req.json());
+    editEnvironment(c.req.param('id'), (await readBody(c)) as { name?: string; note?: string; workDir?: string; dshVersion?: string });
     return c.json({ ok: true });
   });
 
@@ -291,7 +315,7 @@ export const createAdminApp = () => {
 
   app.post('/__admin/api/envs/batch-delete', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 局部变量 ids 用于当前步骤处理
     const ids = Array.isArray(b.ids) ? b.ids.map(String) : [];
     // 调用返回的结果对象，供后续处理使用
@@ -309,7 +333,7 @@ export const createAdminApp = () => {
 
   app.post('/__admin/api/envs/:id/change-version', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 条件满足时执行对应分支处理
     // 控制分支处理说明
     /** if  字段配置 */
@@ -317,16 +341,16 @@ export const createAdminApp = () => {
       throw new HttpError(400, '缺少目标版本号');
     }
     // 局部变量 task 用于当前步骤处理
-    const task = changeEnvVersionFlow({ envId: c.req.param('id'), targetVersion: String(b.targetVersion), mode: b.mode === 'inplace' ? 'inplace' : 'derive', pluginStrategy: b.pluginStrategy || 'disable', switchAfter: b.switchAfter !== false, newName: b.newName }
+    const task = changeEnvVersionFlow({ envId: c.req.param('id'), targetVersion: String(b.targetVersion), mode: b.mode === 'inplace' ? 'inplace' : 'derive', pluginStrategy: b.pluginStrategy === 'replace' || b.pluginStrategy === 'keep' || b.pluginStrategy === 'exempt' ? b.pluginStrategy : 'disable', switchAfter: b.switchAfter !== false, newName: typeof b.newName === 'string' ? b.newName : undefined }
     );
     return c.json({ ok: true, taskId: task.id });
   });
 
   app.post('/__admin/api/envs/:id/reset', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 局部变量 task 用于当前步骤处理
-    const task = resetEnvironmentFlow({ envId: c.req.param('id'), mode: b.mode === 'clone' ? 'clone' : 'template', sourceEnvId: b.sourceEnvId, includeSessions: b.includeSessions !== false });
+    const task = resetEnvironmentFlow({ envId: c.req.param('id'), mode: b.mode === 'clone' ? 'clone' : 'template', sourceEnvId: typeof b.sourceEnvId === 'string' ? b.sourceEnvId : undefined, includeSessions: b.includeSessions !== false });
     return c.json({ ok: true, taskId: task.id });
   });
 
@@ -334,7 +358,7 @@ export const createAdminApp = () => {
   app.get('/__admin/api/dsh-versions/remote', async (c) => c.json({ ok: true, ...(await listDshRemoteVersions(c.req.query('refresh') === '1')) }));
   app.post('/__admin/api/dsh-versions/install', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 条件满足时执行对应分支处理
     // 控制分支处理说明
     /** if  字段配置 */
@@ -352,7 +376,7 @@ export const createAdminApp = () => {
   });
   app.post('/__admin/api/dsh-versions/batch-delete', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     return c.json({ ok: true, ...removePrograms(Array.isArray(b.versions) ? b.versions.map(String) : []) });
   });
   app.post('/__admin/api/dsh-versions/prune-unused', async (c) => c.json({ ok: true, ...(await pruneUnusedPrograms()) }));
@@ -390,7 +414,7 @@ export const createAdminApp = () => {
       ok: true,
       // 配置对象字段项
       /** env 字段配置 */
-      env: { id, name: meta.name, dshVersion: meta.dshVersion, running: (await listEnvironmentsView()).find((e) => e.id === id)?.running || false },
+      env: { id, name: meta.name, dshVersion: meta.dshVersion, running: isProcessRunningFor(id) },
       // 配置对象字段项
       /** defaultPlugins 字段配置 */
       defaultPlugins: (process.env.DEFAULT_DSH_PLUGINS || '').split(/[\s,]+/).filter(Boolean),
@@ -418,9 +442,9 @@ export const createAdminApp = () => {
 
   app.post('/__admin/api/plugins/install', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 唯一标识字符串，供后续处理使用
-    const id = resolveEnvId(b.envId);
+    const id = resolveEnvId(typeof b.envId === 'string' ? b.envId : undefined);
     // 条件满足时执行对应分支处理
     // 控制分支处理说明
     /** if  字段配置 */
@@ -428,15 +452,15 @@ export const createAdminApp = () => {
       throw new HttpError(400, '缺少插件包名或地址');
     }
     // 局部变量 task 用于当前步骤处理
-    const task = pluginInstallFlow(id, String(b.spec), { saveExact: b.saveExact !== false, exempt: Boolean(b.exempt), approvedBuilds: Array.isArray(b.approvedBuilds) ? b.approvedBuilds : undefined });
+    const task = pluginInstallFlow(id, String(b.spec), { saveExact: b.saveExact !== false, exempt: Boolean(b.exempt), approvedBuilds: Array.isArray(b.approvedBuilds) ? b.approvedBuilds.map(String) : undefined });
     return c.json({ ok: true, taskId: task.id });
   });
 
   app.post('/__admin/api/plugins/install-batch', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 唯一标识字符串，供后续处理使用
-    const id = resolveEnvId(b.envId);
+    const id = resolveEnvId(typeof b.envId === 'string' ? b.envId : undefined);
     // 局部变量 specs 用于当前步骤处理
     const specs = Array.isArray(b.specs) ? b.specs.map(String) : String(b.specs || '').split(/[\s,]+/).filter(Boolean);
     // 局部变量 task 用于当前步骤处理
@@ -446,9 +470,9 @@ export const createAdminApp = () => {
 
   app.post('/__admin/api/plugins/remove', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 唯一标识字符串，供后续处理使用
-    const id = resolveEnvId(b.envId);
+    const id = resolveEnvId(typeof b.envId === 'string' ? b.envId : undefined);
     // 局部变量 names 用于当前步骤处理
     const names = Array.isArray(b.names) ? b.names.map(String) : [String(b.name || '')].filter(Boolean);
     // 条件满足时执行对应分支处理
@@ -464,19 +488,19 @@ export const createAdminApp = () => {
 
   app.post('/__admin/api/plugins/toggle', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 唯一标识字符串，供后续处理使用
-    const id = resolveEnvId(b.envId);
+    const id = resolveEnvId(typeof b.envId === 'string' ? b.envId : undefined);
     // 局部变量 changes 用于当前步骤处理
-    const changes = Array.isArray(b.changes) ? b.changes : [];
-    return c.json({ ok: true, ...pluginToggleFlow(id, changes) });
+    const changes = Array.isArray(b.changes) ? (b.changes as { name: string; enabled: boolean; kind?: string }[]) : [];
+    return c.json({ ok: true, ...(await pluginToggleFlow(id, changes)) });
   });
 
   app.post('/__admin/api/plugins/update', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 唯一标识字符串，供后续处理使用
-    const id = resolveEnvId(b.envId);
+    const id = resolveEnvId(typeof b.envId === 'string' ? b.envId : undefined);
     // 条件满足时执行对应分支处理
     // 控制分支处理说明
     /** if  字段配置 */
@@ -484,15 +508,15 @@ export const createAdminApp = () => {
       throw new HttpError(400, '缺少插件名或目标版本');
     }
     // 局部变量 task 用于当前步骤处理
-    const task = pluginInstallFlow(id, `${b.name}@${b.version}`, { saveExact: true, exempt: Boolean(b.exempt) });
+    const task = pluginInstallFlow(id, `${String(b.name)}@${String(b.version)}`, { saveExact: true, exempt: Boolean(b.exempt) });
     return c.json({ ok: true, taskId: task.id });
   });
 
   app.post('/__admin/api/plugins/batch', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 唯一标识字符串，供后续处理使用
-    const id = resolveEnvId(b.envId);
+    const id = resolveEnvId(typeof b.envId === 'string' ? b.envId : undefined);
     // 局部变量 names 用于当前步骤处理
     const names = Array.isArray(b.names) ? b.names.map(String) : [];
     // 条件满足时执行对应分支处理
@@ -508,9 +532,9 @@ export const createAdminApp = () => {
 
   app.post('/__admin/api/plugins/build-approval', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 唯一标识字符串，供后续处理使用
-    const id = resolveEnvId(b.envId);
+    const id = resolveEnvId(typeof b.envId === 'string' ? b.envId : undefined);
     /** approveBuildScripts 字段配置 */
     approveBuildScripts(envHome(id), Array.isArray(b.keys) ? b.keys.map(String) : []);
     return c.json({ ok: true });
@@ -518,9 +542,9 @@ export const createAdminApp = () => {
 
   app.post('/__admin/api/plugins/exemptions', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 唯一标识字符串，供后续处理使用
-    const id = resolveEnvId(b.envId);
+    const id = resolveEnvId(typeof b.envId === 'string' ? b.envId : undefined);
     // 元数据信息对象，供后续处理使用
     const meta = getConfig().environments[id];
     // 汇总结果对象，供后续处理使用
@@ -530,15 +554,15 @@ export const createAdminApp = () => {
 
   app.post('/__admin/api/plugins/safe-mode', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 唯一标识字符串，供后续处理使用
-    const id = resolveEnvId(b.envId);
+    const id = resolveEnvId(typeof b.envId === 'string' ? b.envId : undefined);
     return c.json(pluginSafeModeFlow(id, b.mode === 'restore' ? 'restore' : 'disable'));
   });
 
   app.post('/__admin/api/plugins/sync', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 条件满足时执行对应分支处理
     // 控制分支处理说明
     /** if  字段配置 */
@@ -559,14 +583,14 @@ export const createAdminApp = () => {
   app.get('/__admin/api/storage/overview', async (c) => c.json({ ok: true, ...(await getStorageOverview(c.req.query('force') === '1')) }));
   app.post('/__admin/api/storage/clean', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 匹配分支判断条件：String(b.kind || '')) {
     /** switch  字段配置 */
     switch (String(b.kind || '')) {
       // switch 分支匹配此取值时执行对应处理逻辑
       case 'log': clearDshLogFile(); return c.json({ ok: true });
       // switch 分支匹配此取值时执行对应处理逻辑
-      case 'plugin-logs': return c.json({ ok: true, ...cleanPluginManagerLogs(b.envId || undefined) });
+      case 'plugin-logs': return c.json({ ok: true, ...cleanPluginManagerLogs(typeof b.envId === 'string' ? b.envId : undefined) });
       // switch 分支匹配此取值时执行对应处理逻辑
       case 'temp-dirs': return c.json({ ok: true, ...cleanInstallTempDirs() });
       // switch 分支匹配此取值时执行对应处理逻辑
@@ -578,7 +602,7 @@ export const createAdminApp = () => {
       // switch 分支匹配此取值时执行对应处理逻辑
       case 'remove-orphan-dir': removeOrphanEnvDir(String(b.id)); return c.json({ ok: true });
       // switch 分支匹配此取值时执行对应处理逻辑
-      case 'register-orphan-dir': registerOrphanEnvDir(String(b.id), b.dshVersion); return c.json({ ok: true });
+      case 'register-orphan-dir': registerOrphanEnvDir(String(b.id), typeof b.dshVersion === 'string' ? b.dshVersion : undefined); return c.json({ ok: true });
       // switch 分支匹配此取值时执行对应处理逻辑
       case 'remove-stale-record': removeStaleEnvRecord(String(b.id)); return c.json({ ok: true });
       // switch 分支匹配此取值时执行对应处理逻辑
@@ -593,7 +617,7 @@ export const createAdminApp = () => {
   app.delete('/__admin/api/backups/:name', (c) => c.json({ ok: true, ...removeBackups([c.req.param('name')]) }));
   app.post('/__admin/api/backups/batch-delete', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 条件满足时执行对应分支处理
     // 控制分支处理说明
     /** if  字段配置 */
@@ -614,7 +638,7 @@ export const createAdminApp = () => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
     const b = await c.req.json().catch(() => ({}));
     // 调用返回的结果对象，供后续处理使用
-    const bodyFields = b as { name?: string; dshVersion?: string };
+    const bodyFields = { name: typeof b.name === 'string' ? b.name : undefined, dshVersion: typeof b.dshVersion === 'string' ? b.dshVersion : undefined };
     // 调用恢复编排并返回新环境标识
     const r = restoreBackupFlow(c.req.param('name'), bodyFields.name, bodyFields.dshVersion);
     return c.json({ ok: true, ...r });
@@ -650,7 +674,7 @@ export const createAdminApp = () => {
 
   app.post('/__admin/api/settings/registry', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 局部变量 v 用于当前步骤处理
     const v = String(b.registry || '').trim();
     // 条件满足时执行对应分支处理
@@ -677,7 +701,7 @@ export const createAdminApp = () => {
 
   app.post('/__admin/api/settings/registry/test', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 局部变量 url 用于当前步骤处理
     const url = String(b.registry || effectiveRegistryValue()).trim().replace(/\/+$/, '');
     // 局部变量 start 用于当前步骤处理
@@ -695,7 +719,7 @@ export const createAdminApp = () => {
 
   app.post('/__admin/api/settings/public-prefixes', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 局部变量 arr 用于当前步骤处理
     const arr = Array.isArray(b.prefixes) ? b.prefixes : [];
     // 局部变量 cleaned 用于当前步骤处理
@@ -758,29 +782,29 @@ export const createAdminApp = () => {
   app.get('/__admin/api/files/read', (c) => c.json({ ok: true, ...readTextFile(c.req.query('path') || '') }));
   app.put('/__admin/api/files/write', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     return c.json({ ok: true, ...writeTextFile(String(b.path || ''), String(b.content ?? ''), Boolean(b.onlyNew)) });
   });
   app.post('/__admin/api/files/mkdir', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     return c.json({ ok: true, ...makeDirectory(String(b.path || ''), String(b.name || '')) });
   });
   app.post('/__admin/api/files/rename', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     return c.json({ ok: true, ...renameOrMoveEntry(String(b.from || ''), String(b.to || '')) });
   });
   app.post('/__admin/api/files/delete', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 输入内容或输入框引用，供后续处理使用
     const input = Array.isArray(b.paths) ? b.paths.map(String) : [];
     // 调用返回的结果对象，供后续处理使用
     const r = deleteFileEntries(input);
     return c.json({ ok: r.failed.length === 0, ...r });
   });
-  app.post('/__admin/api/files/upload', async (c) => {
+  app.post('/__admin/api/files/upload', bodyLimit({ maxSize: 64 * 1024 * 1024, onError: (c) => c.json({ ok: false, error: '上传内容超过 64MB 限制' }, 413) }), async (c) => {
     // 解析后的请求体数据，供后续处理使用
     const body = await c.req.parseBody({ all: true });
     // 目录完整路径，供后续处理使用
@@ -820,14 +844,14 @@ export const createAdminApp = () => {
   app.get('/__admin/api/tool-configs/custom', (c) => c.json({ ok: true, items: listCustomProfiles() }));
   app.post('/__admin/api/tool-configs/custom', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     return c.json({ ok: true, item: createCustomProfile({ name: String(b.name || ''), path: String(b.path || ''), note: String(b.note || '') }) });
   });
   app.patch('/__admin/api/tool-configs/custom/:id', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     /** updateCustomProfile 字段配置 */
-    updateCustomProfile(c.req.param('id'), b);
+    updateCustomProfile(c.req.param('id'), b as { name?: string; path?: string; note?: string });
     return c.json({ ok: true });
   });
   app.delete('/__admin/api/tool-configs/custom/:id', (c) => {
@@ -838,23 +862,23 @@ export const createAdminApp = () => {
   app.get('/__admin/api/tool-configs/detail/:key', (c) => c.json({ ok: true, ...readToolProfile(c.req.param('key')) }));
   app.put('/__admin/api/tool-configs/save/:key', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     return c.json({ ok: true, ...saveToolProfile(c.req.param('key'), String(b.content ?? '')) });
   });
   app.get('/__admin/api/tool-configs/backups/:key', (c) => c.json({ ok: true, items: listProfileBackups(c.req.param('key')) }));
   app.post('/__admin/api/tool-configs/restore/:key', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     return c.json({ ...restoreProfileBackup(c.req.param('key'), String(b.fileName || '')), ok: true });
   });
   app.post('/__admin/api/tool-configs/ssh/generate-key', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json().catch(() => ({}));
-    return c.json({ ok: true, ...generateSshKeyPair((b as { comment?: string }).comment) });
+    const b = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+    return c.json({ ok: true, ...generateSshKeyPair(typeof b.comment === 'string' ? b.comment : undefined) });
   });
   app.post('/__admin/api/tool-configs/ssh/authorized-keys', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     // 条件满足时执行对应分支处理
     // 控制分支处理说明
     /** if  字段配置 */
@@ -871,7 +895,7 @@ export const createAdminApp = () => {
 
   app.delete('/__admin/api/tool-configs/backups/:key', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
-    const b = await c.req.json();
+    const b = await readBody(c);
     /** deleteProfileBackup 字段配置 */
     deleteProfileBackup(c.req.param('key'), String(b.fileName || ''));
     return c.json({ ok: true });

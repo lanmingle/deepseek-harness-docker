@@ -16,7 +16,7 @@ import { cachedDirSize, invalidateSizeCache, envHome, profileDirOf, listPrograms
 const hasRunningInstallTask = (): boolean => {
   return listTasks().some((t) => t.status === 'running' && (
     t.type.startsWith('env-create') || t.type.startsWith('env-derive') || t.type.startsWith('env-version') ||
-    t.type === 'plugin-install' || t.type === 'plugin-batch' || t.type === 'plugin-sync'
+    t.type === 'dsh-install' || t.type === 'plugin-install' || t.type === 'plugin-batch' || t.type === 'plugin-sync'
   ));
 };
 

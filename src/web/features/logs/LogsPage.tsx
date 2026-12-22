@@ -37,25 +37,49 @@ export function LogsPage() {
   useEffect(() => {
     // 局部变量 cancelled 用于当前步骤处理
     let cancelled = false;
-    // 先拉取后端内存中的最近历史日志填充面板
+    // 局部变量 historyReady 用于当前步骤处理
+    let historyReady = false;
+    // 局部变量 pending 用于当前步骤处理
+    const pending: LogLine[] = [];
+    /** pushLine 处理逻辑。
+     * @param item 日志条目
+     */
+    const pushLine = (item: LogLine): void => {
+      /** setLines 字段配置 */
+      setLines((prev) => [...prev.slice(-1999), item]);
+    };
+    // 先拉取后端内存中的最近历史日志，SSE 先到的实时日志暂存后合并避免丢失
     request<{ lines: string[] }>('/logs/recent').then((r) => {
       // 条件满足时执行对应分支处理
       // 控制分支处理说明
       /** if  字段配置 */
-      if (cancelled || !Array.isArray(r.lines)) {
+      if (cancelled) {
         return;
       }
-      /** setLines 字段配置 */
-      setLines((prev) => {
-        // 条件满足时执行对应分支处理
-        // 控制分支处理说明
-        /** if  字段配置 */
-        if (prev.length > 0) {
-          return prev;
-        }
-        return r.lines.map((text) => { seqRef.current += 1; return { id: seqRef.current, source: 'dsh', text }; });
+      // 局部变量 history 用于当前步骤处理
+      const history = Array.isArray(r.lines) ? r.lines : [];
+      // 历史行按内容识别管理服务前缀并标注来源
+      // 局部变量 items 用于当前步骤处理
+      const items: LogLine[] = history.map((text) => {
+        seqRef.current += 1;
+        return { id: seqRef.current, source: text.startsWith('[manager]') ? 'manager' : 'dsh', text };
       });
-    }).catch(() => { });
+      historyReady = true;
+      /** setLines 字段配置 */
+      setLines([...items, ...pending].slice(-2000));
+      pending.length = 0;
+    }).catch(() => {
+      // 条件满足时执行对应分支处理
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (cancelled) {
+        return;
+      }
+      historyReady = true;
+      /** setLines 字段配置 */
+      setLines((prev) => [...prev, ...pending].slice(-2000));
+      pending.length = 0;
+    });
 
     // 局部变量 es 用于当前步骤处理
     const es = new EventSource('/__admin/api/events');
@@ -73,8 +97,15 @@ export function LogsPage() {
         seqRef.current += 1;
         // 当前处理的条目对象，供后续处理使用
         const item: LogLine = { id: seqRef.current, source: d.source || 'dsh', text: d.line };
-        /** setLines 字段配置 */
-        setLines((prev) => [...prev.slice(-1999), item]);
+        // 历史尚未就绪时先暂存，待历史返回后按顺序合并
+        // 控制分支处理说明
+        /** if  字段配置 */
+        if (!historyReady) {
+          pending.push(item);
+          return;
+        }
+        /** pushLine 字段配置 */
+        pushLine(item);
       // 捕获上方操作抛出的异常并执行恢复或错误处理
       } catch { }
     });

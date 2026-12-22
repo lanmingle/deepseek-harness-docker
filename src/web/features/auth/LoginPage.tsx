@@ -3,7 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 
 import { useNavigate, useSearchParams } from 'react-router';
 
-import { ROUTES } from '@/config/constants';
+import { ROUTER_BASENAME, ROUTES } from '@/config/constants';
 import { request } from '@/shared/api/client';
 import { Button } from '@/shared/components/ui/Button';
 import { Card } from '@/shared/components/ui/Card';
@@ -44,11 +44,15 @@ export function LoginPage() {
     // 尝试执行下方操作，异常时交由捕获块处理
     try {
       await request('/auth/login', { method: 'POST', body: { password } });
-      // 来源路径，供后续处理使用
-      const from = params.get('from');
-      // 仅接受以单斜杠开头的相对后台路径防止开放重定向
-      const safeTarget = from && from.startsWith('/') && !from.startsWith('//') ? from : ROUTES.overview;
-      window.location.assign(`${'/__admin'}${safeTarget}`);
+      // 来源路径统一为站内绝对路径（含 /__admin 前缀或 DSH 根路径）
+      // 局部变量 from 用于当前步骤处理
+      const from = params.get('from') || '';
+      // 仅接受以单斜杠开头且非登录页自身的站内路径，防止开放重定向与循环跳转
+      // 局部变量 safeTarget 用于当前步骤处理
+      const safeTarget = from.startsWith('/') && !from.startsWith('//') && !from.startsWith('/\\') && !from.startsWith('/__admin/login')
+        ? from
+        : `${ROUTER_BASENAME}${ROUTES.overview}`;
+      window.location.assign(safeTarget);
     // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
       /** setError 字段配置 */
