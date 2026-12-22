@@ -1,0 +1,557 @@
+// 提供 Maven、npm、SSH、Git、pip、Docker 等本地工具默认配置的 CRUD、备份恢复与 SSH 密钥管理
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { getConfig, updateConfig, type CustomConfigMeta } from './config';
+import { HttpError } from './http-error';
+
+// 每个配置档案最多保留的历史备份份数（超出后删最旧）
+const MAX_BACKUPS_PER_KEY = 10;
+// 备份根目录（位于持久化数据卷内）
+/** backupRoot 函数的业务处理逻辑。
+ * @returns 处理结果
+ */
+const backupRoot = (): string => path.join(process.env.DATA_DIR || '/data', 'config-backups');
+
+/** handle 函数的业务处理逻辑。
+ */
+export interface ToolProfileDef {
+  /** handle 函数的业务处理逻辑。
+   */
+  key: string;
+  /** handle 函数的业务处理逻辑。
+   */
+  group: string;
+  /** handle 函数的业务处理逻辑。
+   */
+  name: string;
+  /** handle 函数的业务处理逻辑。
+   */
+  path: string;
+  /** handle 函数的业务处理逻辑。
+   */
+  syntax: string;
+  /** handle 函数的业务处理逻辑。
+   */
+  hint: string;
+}
+
+// 局部变量 BUILTIN_PROFILES 用于当前步骤处理
+const BUILTIN_PROFILES: ToolProfileDef[] = [
+  { key: 'maven-settings', group: 'Maven', name: 'Maven settings.xml', path: '/root/.m2/settings.xml', syntax: 'xml', hint: '配置 Maven 镜像仓库（如阿里云镜像）、代理与私服认证，保存前自动备份。' },
+  { key: 'npm-user', group: 'npm', name: 'npm 用户配置 ~/.npmrc', path: '/root/.npmrc', syntax: 'ini', hint: '全局 npm/pnpm 默认配置（registry、代理、allow-scripts 等），键值对一行一项。' },
+  { key: 'npm-work', group: 'npm', name: 'npm 项目配置 /work/.npmrc', path: '/work/.npmrc', syntax: 'ini', hint: '工作区项目级 .npmrc，优先于用户级配置。' },
+  { key: 'ssh-config', group: 'SSH', name: 'SSH 客户端 config', path: '/root/.ssh/config', syntax: 'ssh', hint: '定义 SSH 主机别名 Host / HostName / User / Port / IdentityFile。' },
+  { key: 'ssh-authorized', group: 'SSH', name: 'SSH 授权公钥 authorized_keys', path: '/root/.ssh/authorized_keys', syntax: 'lines', hint: '允许登录容器的公钥列表，每行一把公钥。' },
+  { key: 'git-global', group: 'Git', name: 'Git 全局配置 ~/.gitconfig', path: '/root/.gitconfig', syntax: 'ini', hint: 'Git 全局 user.name、user.email、alias、core 等配置（保存时自动做语法校验）。' },
+  { key: 'pip-conf', group: 'Python', name: 'pip 配置 pip.conf', path: '/root/.config/pip/pip.conf', syntax: 'ini', hint: 'pip 用户级配置（[global] 下 index-url 等；注意环境变量 PIP_INDEX_URL 优先级更高）。' },
+  { key: 'docker-config', group: 'Docker', name: 'Docker 客户端 config.json', path: '/root/.docker/config.json', syntax: 'json', hint: 'Docker 客户端镜像仓库认证与代理配置（JSON 格式保存前自动校验）。' },
+];
+
+/** safeKeyDir 处理逻辑。
+ * @param key 键名标识
+ * @returns 处理结果
+ */
+const safeKeyDir = (key: string): string => key.replace(/[^a-zA-Z0-9_-]/g, '_');
+
+/** resolveProfileKey 处理逻辑。
+ * @param key 键名标识
+ */
+export const resolveProfileKey = (key: string): { def: ToolProfileDef; isCustom: boolean } => {
+  // 局部变量 found 用于当前步骤处理
+  const found = BUILTIN_PROFILES.find((p) => p.key === key);
+  // 条件满足时执行对应分支处理
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (found) {
+    return { def: found, isCustom: false };
+  }
+  // 条件满足时执行对应分支处理
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (key.startsWith('custom:')) {
+    // 唯一标识字符串，供后续处理使用
+    const id = key.slice('custom:'.length);
+    // 元数据信息对象，供后续处理使用
+    const meta = getConfig().customConfigs.find((c) => c.id === id);
+    // 条件满足时执行对应分支处理
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (meta) {
+      return {
+        // 配置对象字段项
+        /** def 字段配置 */
+        def: { key, group: '自定义', name: meta.name, path: meta.path, syntax: 'text', hint: meta.note || '用户登记的自定义配置文件' },
+        // 配置对象字段项
+        /** isCustom 字段配置 */
+        isCustom: true,
+      };
+    }
+  }
+  throw new HttpError(404, `未知配置档案: ${key}`);
+};
+
+/** readToolProfile 处理逻辑。
+ * @param key 键名标识
+ * @returns 处理结果
+ */
+export const readToolProfile = (key: string): Record<string, unknown> => {
+  // 待处理的值，供后续处理使用
+  const { def } = resolveProfileKey(key);
+  // 局部变量 exists 用于当前步骤处理
+  const exists = fs.existsSync(def.path);
+  // 局部变量 content 用于当前步骤处理
+  const content = exists ? fs.readFileSync(def.path, 'utf8') : '';
+  // 文件或进程状态信息，供后续处理使用
+  const st = exists ? fs.statSync(def.path) : null;
+  // 局部变量 extra 用于当前步骤处理
+  const extra: Record<string, unknown> = {};
+
+  // SSH 目录类档案额外附带密钥文件列表、公钥指纹和 authorized_keys 行列表
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (key === 'ssh-config' || key === 'ssh-authorized') {
+    // 局部变量 sshDir 用于当前步骤处理
+    const sshDir = '/root/.ssh';
+    // 局部变量 pubKeys 用于当前步骤处理
+    const pubKeys: { file: string; publicKey: string; fingerprint: string; privateExists: boolean }[] = [];
+    // 条件满足时执行对应分支处理
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (fs.existsSync(sshDir)) {
+      // 遍历集合逐项处理
+      // 控制分支处理说明
+      /** for  字段配置 */
+      for (const f of fs.readdirSync(sshDir).filter((n) => n.endsWith('.pub'))) {
+        // 局部变量 pubPath 用于当前步骤处理
+        const pubPath = path.join(sshDir, f);
+        // 文本内容字符串，供后续处理使用
+        const text = fs.readFileSync(pubPath, 'utf8').trim();
+        // 局部变量 fp 用于当前步骤处理
+        const fp = spawnSync('ssh-keygen', ['-lf', pubPath], { encoding: 'utf8', timeout: 5000 });
+        // 局部变量 privPath 用于当前步骤处理
+        const privPath = pubPath.slice(0, -4);
+        pubKeys.push({ file: f, publicKey: text, fingerprint: (fp.stdout || '').trim(), privateExists: fs.existsSync(privPath) });
+      }
+    }
+    extra.sshPublicKeys = pubKeys;
+    extra.authorizedLines = content.split('\n').map((s) => s.trim()).filter((s) => s && !s.startsWith('#'));
+  }
+
+  return {
+    // 配置对象字段项
+    /** key 字段配置 */
+    key: def.key,
+    // 配置对象字段项
+    /** group 字段配置 */
+    group: def.group,
+    // 配置对象字段项
+    /** name 字段配置 */
+    name: def.name,
+    // 配置对象字段项
+    /** path 字段配置 */
+    path: def.path,
+    // 配置对象字段项
+    /** syntax 字段配置 */
+    syntax: def.syntax,
+    // 配置对象字段项
+    /** hint 字段配置 */
+    hint: def.hint,
+    exists,
+    // 配置对象字段项
+    /** size 字段配置 */
+    size: st ? st.size : 0,
+    // 配置对象字段项
+    /** mtime 字段配置 */
+    mtime: st ? st.mtime.toISOString() : null,
+    content,
+    ...extra,
+  };
+};
+
+/** backupBeforeWrite 处理逻辑。
+ * @param key 键名标识
+ * @param filePath 文件绝对路径
+ * @returns 处理结果
+ */
+const backupBeforeWrite = (key: string, filePath: string): string => {
+  // 条件满足时执行对应分支处理
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (!fs.existsSync(filePath)) {
+    return '';
+  }
+  // 目录完整路径，供后续处理使用
+  const dir = path.join(backupRoot(), safeKeyDir(key));
+  fs.mkdirSync(dir, { recursive: true });
+  // 局部变量 ts 用于当前步骤处理
+  const ts = new Date().toISOString().replace(/[:.]/g, '-') + '-' + Math.random().toString(36).slice(2, 5);
+  // 局部变量 fileName 用于当前步骤处理
+  const fileName = `${ts}.bak`;
+  fs.copyFileSync(filePath, path.join(dir, fileName));
+  // 超量裁剪只保留最近 MAX_BACKUPS_PER_KEY 份备份
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.bak')).sort();
+  // 条件满足时执行对应分支处理
+  /** while  字段配置 */
+  while (files.length > MAX_BACKUPS_PER_KEY) {
+    // 局部变量 oldest 用于当前步骤处理
+    const oldest = files.shift()!;
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try { fs.rmSync(path.join(dir, oldest), { force: true }); } catch { }
+  }
+  return fileName;
+};
+
+/** preValidateContent 处理逻辑。
+ * @param def def 入参
+ * @param content 文本内容
+ */
+const preValidateContent = (def: ToolProfileDef, content: string): void => {
+  // 条件满足时执行对应分支处理
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (content.length > 5 * 1024 * 1024) {
+    throw new HttpError(400, '配置内容超过 5MB 限制');
+  }
+  // Git 配置先用 git config 对临时文件做真实语法校验，非法格式拒绝写入
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (def.key === 'git-global' && content.trim()) {
+    // 局部变量 tmp 用于当前步骤处理
+    const tmp = path.join('/tmp', `gitconfig-check-${Date.now()}-${Math.random().toString(36).slice(2, 5)}.ini`);
+    fs.writeFileSync(tmp, content, 'utf8');
+    // 调用返回的结果对象，供后续处理使用
+    const r = spawnSync('git', ['config', '--file', tmp, '--list'], { encoding: 'utf8', timeout: 5000 });
+    fs.rmSync(tmp, { force: true });
+    // 条件满足时执行对应分支处理
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (r.status !== 0) {
+      throw new HttpError(400, `Git 配置语法错误: ${(r.stderr || '').trim().slice(0, 200)}`);
+    }
+  }
+  // JSON 类型配置保存前做 JSON.parse 校验
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (def.syntax === 'json' && content.trim()) {
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try { JSON.parse(content); } catch (e: unknown) { throw new HttpError(400, `JSON 格式错误: ${e instanceof Error ? e.message : String(e)}`); }
+  }
+};
+
+/** saveToolProfile 处理逻辑。
+ * @param key 键名标识
+ * @param content 文本内容
+ * @returns 处理结果
+ */
+export const saveToolProfile = (key: string, content: string): Record<string, unknown> => {
+  // 待处理的值，供后续处理使用
+  const { def } = resolveProfileKey(key);
+  /** preValidateContent 字段配置 */
+  preValidateContent(def, content);
+  // 局部变量 backup 用于当前步骤处理
+  const backup = backupBeforeWrite(key, def.path);
+  fs.mkdirSync(path.dirname(def.path), { recursive: true });
+  // 先写同目录临时文件再原子替换，避免写一半损坏
+  const tmpFile = `${def.path}.tmp-${process.pid}`;
+  fs.writeFileSync(tmpFile, content, 'utf8');
+  fs.renameSync(tmpFile, def.path);
+
+  // SSH 目录与私钥严格设置权限位，避免 ssh 客户端拒绝使用
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (def.path.includes('/.ssh/')) {
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try { fs.chmodSync(path.dirname(def.path), 0o700); } catch { }
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try { fs.chmodSync(def.path, key === 'ssh-authorized' || key === 'ssh-config' ? 0o600 : 0o600); } catch { }
+  }
+  return { path: def.path, backup, size: Buffer.byteLength(content, 'utf8') };
+};
+
+/** listProfileBackups 处理逻辑。
+ * @param key 键名标识
+ */
+export const listProfileBackups = (key: string): { fileName: string; size: number; createdAt: string }[] => {
+  /** resolveProfileKey 字段配置 */
+  resolveProfileKey(key);
+  // 目录完整路径，供后续处理使用
+  const dir = path.join(backupRoot(), safeKeyDir(key));
+  // 条件满足时执行对应分支处理
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (!fs.existsSync(dir)) {
+    return [];
+  }
+  return fs.readdirSync(dir)
+    .filter((f) => f.endsWith('.bak'))
+    .map((fileName) => {
+      // 文件或进程状态信息，供后续处理使用
+      const st = fs.statSync(path.join(dir, fileName));
+      return { fileName, size: st.size, createdAt: st.mtime.toISOString() };
+    })
+    .sort((a, b) => b.fileName.localeCompare(a.fileName));
+};
+
+/** restoreProfileBackup 处理逻辑。
+ * @param key 键名标识
+ * @param fileName fileName 入参
+ */
+export const restoreProfileBackup = (key: string, fileName: string): { ok: boolean } => {
+  // 待处理的值，供后续处理使用
+  const { def } = resolveProfileKey(key);
+  // 条件满足时执行对应分支处理
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (path.basename(fileName) !== fileName || !fileName.endsWith('.bak')) {
+    throw new HttpError(400, '非法备份文件名');
+  }
+  // 源路径或源对象，供后续处理使用
+  const src = path.join(backupRoot(), safeKeyDir(key), fileName);
+  // 条件满足时执行对应分支处理
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (!fs.existsSync(src)) {
+    throw new HttpError(404, '备份文件不存在');
+  }
+  // 局部变量 content 用于当前步骤处理
+  const content = fs.readFileSync(src, 'utf8');
+  /** saveToolProfile 字段配置 */
+  saveToolProfile(key, content);
+  return { ok: true };
+};
+
+/** deleteProfileBackup 处理逻辑。
+ * @param key 键名标识
+ * @param fileName fileName 入参
+ */
+export const deleteProfileBackup = (key: string, fileName: string): void => {
+  /** resolveProfileKey 字段配置 */
+  resolveProfileKey(key);
+  // 条件满足时执行对应分支处理
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (path.basename(fileName) !== fileName) {
+    throw new HttpError(400, '非法备份文件名');
+  }
+  fs.rmSync(path.join(backupRoot(), safeKeyDir(key), fileName), { force: true });
+};
+
+/** generateSshKeyPair 处理逻辑。
+ * @param comment comment 入参
+ * @returns 处理结果
+ */
+export const generateSshKeyPair = (comment?: string): Record<string, unknown> => {
+  // 局部变量 sshDir 用于当前步骤处理
+  const sshDir = '/root/.ssh';
+  fs.mkdirSync(sshDir, { recursive: true, mode: 0o700 });
+  // 局部变量 baseName 用于当前步骤处理
+  const baseName = 'id_ed25519';
+  // 局部变量 targetPriv 用于当前步骤处理
+  let targetPriv = path.join(sshDir, baseName);
+  // 条件满足时执行对应分支处理
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (fs.existsSync(targetPriv) || fs.existsSync(`${targetPriv}.pub`)) {
+    // 局部变量 suffix 用于当前步骤处理
+    const suffix = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14);
+    targetPriv = path.join(sshDir, `${baseName}-${suffix}`);
+  }
+  // 局部变量 pubFile 用于当前步骤处理
+  const pubFile = `${targetPriv}.pub`;
+  // 局部变量 safeComment 用于当前步骤处理
+  const safeComment = String(comment || `dsh-admin-${Date.now()}`).replace(/[\r\n]/g, ' ').slice(0, 100);
+  // 调用返回的结果对象，供后续处理使用
+  const r = spawnSync('ssh-keygen', ['-t', 'ed25519', '-f', targetPriv, '-N', '', '-C', safeComment], { encoding: 'utf8', timeout: 15000 });
+  // 条件满足时执行对应分支处理
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (r.status !== 0) {
+    throw new HttpError(500, `ssh-keygen 执行失败: ${r.stderr || r.stdout}`);
+  }
+  // 尝试执行下方操作，异常时交由捕获块处理
+  try { fs.chmodSync(targetPriv, 0o600); fs.chmodSync(pubFile, 0o644); } catch { }
+  // 局部变量 publicKey 用于当前步骤处理
+  const publicKey = fs.readFileSync(pubFile, 'utf8').trim();
+  // 局部变量 fp 用于当前步骤处理
+  const fp = spawnSync('ssh-keygen', ['-lf', pubFile], { encoding: 'utf8', timeout: 5000 });
+  return { file: path.basename(pubFile), privateFile: path.basename(targetPriv), publicKey, fingerprint: (fp.stdout || '').trim() };
+};
+
+/** addAuthorizedPublicKey 处理逻辑。
+ * @param publicKey publicKey 入参
+ */
+export const addAuthorizedPublicKey = (publicKey: string): void => {
+  // 局部变量 line 用于当前步骤处理
+  const line = String(publicKey || '').trim().split('\n')[0].trim();
+  // 公钥前缀必须属于合法算法标识且含非空密钥体
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (!/^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp\d+)\s+[A-Za-z0-9+/=]+/.test(line)) {
+    throw new HttpError(400, '公钥格式不正确，应以 ssh-ed25519 / ssh-rsa / ecdsa-sha2-... 开头');
+  }
+  // 局部变量 cur 用于当前步骤处理
+  const cur = fs.existsSync('/root/.ssh/authorized_keys') ? fs.readFileSync('/root/.ssh/authorized_keys', 'utf8') : '';
+  // 文本按行拆分后的数组，供后续处理使用
+  const lines = cur.split('\n').filter((l) => l.trim());
+  // 条件满足时执行对应分支处理
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (!lines.includes(line)) {
+    lines.push(line);
+  }
+  /** saveToolProfile 字段配置 */
+  saveToolProfile('ssh-authorized', lines.join('\n') + '\n');
+};
+
+/** removeAuthorizedPublicKey 处理逻辑。
+ * @param index index 入参
+ */
+export const removeAuthorizedPublicKey = (index: number): void => {
+  // 局部变量 cur 用于当前步骤处理
+  const cur = fs.existsSync('/root/.ssh/authorized_keys') ? fs.readFileSync('/root/.ssh/authorized_keys', 'utf8') : '';
+  // 局部变量 rawLines 用于当前步骤处理
+  const rawLines = cur.split('\n');
+  // 局部变量 nonEmpty 用于当前步骤处理
+  const nonEmpty: number[] = [];
+  rawLines.forEach((l, i) => { if (l.trim() && !l.trim().startsWith('#')) {
+    nonEmpty.push(i);
+  } });
+  // 条件满足时执行对应分支处理
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (index < 0 || index >= nonEmpty.length) {
+    throw new HttpError(400, '公钥序号越界');
+  }
+  rawLines.splice(nonEmpty[index], 1);
+  /** saveToolProfile 字段配置 */
+  saveToolProfile('ssh-authorized', rawLines.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n');
+};
+
+/** listBuiltinProfiles 处理逻辑。
+ * @returns 处理结果
+ */
+export const listBuiltinProfiles = (): Record<string, unknown>[] => {
+  return BUILTIN_PROFILES.map((def) => {
+    // 局部变量 exists 用于当前步骤处理
+    const exists = fs.existsSync(def.path);
+    // 文件或进程状态信息，供后续处理使用
+    const st = exists ? fs.statSync(def.path) : null;
+    return { ...def, exists, size: st ? st.size : 0, mtime: st ? st.mtime.toISOString() : null };
+  });
+};
+
+/** listCustomProfiles 处理逻辑。
+ * @returns 处理结果
+ */
+export const listCustomProfiles = (): Record<string, unknown>[] => {
+  return getConfig().customConfigs.map((c) => {
+    // 局部变量 exists 用于当前步骤处理
+    const exists = fs.existsSync(c.path);
+    // 文件或进程状态信息，供后续处理使用
+    const st = exists ? fs.statSync(c.path) : null;
+    return { ...c, key: `custom:${c.id}`, exists, size: st ? st.size : 0, mtime: st ? st.mtime.toISOString() : null };
+  });
+};
+
+/** createCustomProfile 处理逻辑。
+ * @param input input 入参
+ * @returns 处理结果
+ */
+export const createCustomProfile = (input: { name: string; path: string; note?: string }): CustomConfigMeta => {
+  // 局部变量 cleanPath 用于当前步骤处理
+  const cleanPath = path.resolve(String(input.path || '').trim());
+  // 局部变量 cleanName 用于当前步骤处理
+  const cleanName = String(input.name || '').trim() || path.basename(cleanPath);
+  // 条件满足时执行对应分支处理
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (!input.path || !String(input.path).startsWith('/')) {
+    throw new HttpError(400, '文件路径必须是绝对路径（以 / 开头）');
+  }
+  // 元数据信息对象，供后续处理使用
+  const meta: CustomConfigMeta = {
+    // 配置对象字段项
+    /** id 字段配置 */
+    id: `cc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+    // 配置对象字段项
+    /** name 字段配置 */
+    name: cleanName,
+    // 配置对象字段项
+    /** path 字段配置 */
+    path: cleanPath,
+    // 配置对象字段项
+    /** note 字段配置 */
+    note: String(input.note || ''),
+    // 配置对象字段项
+    /** createdAt 字段配置 */
+    createdAt: new Date().toISOString(),
+  };
+  /** updateConfig 字段配置 */
+  updateConfig((c) => { c.customConfigs.push(meta); });
+  return meta;
+};
+
+/** updateCustomProfile 处理逻辑。
+ * @param id id 入参
+ * @param patch patch 入参
+ */
+export const updateCustomProfile = (id: string, patch: Partial<Pick<CustomConfigMeta, 'name' | 'path' | 'note'>>): void => {
+  /** updateConfig 字段配置 */
+  updateConfig((c) => {
+    // 当前处理的条目对象，供后续处理使用
+    const item = c.customConfigs.find((x) => x.id === id);
+    // 条件满足时执行对应分支处理
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (!item) {
+      throw new HttpError(404, '自定义配置项不存在');
+    }
+    // 条件满足时执行对应分支处理
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (patch.name !== undefined) {
+      item.name = String(patch.name).trim() || item.name;
+    }
+    // 条件满足时执行对应分支处理
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (patch.note !== undefined) {
+      item.note = String(patch.note);
+    }
+    // 条件满足时执行对应分支处理
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (patch.path !== undefined && String(patch.path).startsWith('/')) {
+      item.path = path.resolve(patch.path);
+    }
+  });
+};
+
+/** deleteCustomProfile 处理逻辑。
+ * @param id id 入参
+ * @param deleteFile deleteFile 入参
+ */
+export const deleteCustomProfile = (id: string, deleteFile: boolean): void => {
+  // 元数据信息对象，供后续处理使用
+  const meta = getConfig().customConfigs.find((x) => x.id === id);
+  // 条件满足时执行对应分支处理
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (!meta) {
+    return;
+  }
+  /** updateConfig 字段配置 */
+  updateConfig((c) => { c.customConfigs = c.customConfigs.filter((x) => x.id !== id); });
+  // 条件满足时执行对应分支处理
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (deleteFile && fs.existsSync(meta.path) && !PROTECTED_CUSTOM_ROOTS.has(meta.path)) {
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try { fs.rmSync(meta.path, { force: true }); } catch { }
+  }
+};
+
+// 局部变量 PROTECTED_CUSTOM_ROOTS 用于当前步骤处理
+const PROTECTED_CUSTOM_ROOTS = new Set(['/etc/passwd', '/etc/shadow', '/root/.ssh/authorized_keys']);

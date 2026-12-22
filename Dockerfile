@@ -1,63 +1,157 @@
-FROM node:26.15-alpine3.25 AS dsh-base
-
 ARG NPM_REGISTRY=https://registry.npmmirror.com
+ARG DSH_VERSION=0.3.0-rc.4
+ARG DSH_PLUGINS="dsh-mobile-plugin@0.5.209 dsh-better-sidebar@0.35.1 billion-context@0.1.219 ds-harness-remote@0.6.12 @vfvrpq/dsh-file-explorer@0.2.3 @xmanrui/dsh-im@5.14.1 dsh-browser@0.1.0 dsh-browser-cdp@1.33.5 @michengai/dsh-archive-manager@1.10.3 dsh-mnemon@0.5.72 dsh-prompt-rewriter@1.14.0 dsh-brief-sidebar@0.9.89 dsh-remote@2.1.1 dsh-context@0.98.0 @michengai/dsh-skills-manager@1.5.19"
+ARG APK_MIRROR=https://mirrors.huaweicloud.com/alpine
+ARG PIP_INDEX_URL=https://repo.huaweicloud.com/repository/pypi/simple
+ARG EXTRA_APK_PACKAGES=""
+
+# ------------------------------------------------------------------
+# 阶段 1：TS 类型检查 + Rstest 测试 + Rsbuild 前后端打包 + 后端冒烟测试
+# ------------------------------------------------------------------
+FROM node:26.15-alpine3.25 AS web-builder
+ARG NPM_REGISTRY
+ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY}
+RUN printf 'allow-scripts=node-pty\n' > /etc/npmrc && apk add --no-cache python3 make g++
+WORKDIR /build
+
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+
+COPY tsconfig.json tsconfig.server.json tsconfig.web.json rsbuild.config.ts rstest.config.ts ./
+COPY src ./src
+COPY tests ./tests
+RUN npm rebuild node-pty && node -e "const pty=require('node-pty');const p=pty.spawn('/bin/sh',['-c','echo PTY_BUILD_OK'],{name:'xterm',cols:80,rows:24,cwd:'/tmp'});let s='';p.onData(d=>{s+=d;});p.onExit(e=>{setTimeout(()=>{console.log('pty exitCode='+e.exitCode+' output='+JSON.stringify(s));process.exit(e.exitCode===0&&s.includes('PTY_BUILD_OK')?0:1);},300);});setTimeout(()=>{console.error('pty self-check timeout');process.exit(1);},10000).unref();" \
+    && rm -rf node_modules/node-pty/build/Release/obj.target node_modules/node-pty/build/obj.target
+RUN npm run typecheck && npm run test && npm run build && ls -la dist dist/server dist/public
+
+COPY scripts/smoke-server.mjs ./scripts/smoke-server.mjs
+RUN node ./scripts/smoke-server.mjs
+
+# ------------------------------------------------------------------
+# 阶段 2：安装预装 DSH 到独立目录、生成默认插件种子并与 store 共享硬链接
+# ------------------------------------------------------------------
+FROM node:26.15-alpine3.25 AS dsh-builder
+ARG NPM_REGISTRY
+ARG DSH_VERSION
+ARG DSH_PLUGINS
+ARG APK_MIRROR
+
+RUN printf '%s\n%s\n' "${APK_MIRROR%/}/v3.25/main" "${APK_MIRROR%/}/v3.25/community" > /etc/apk/repositories \
+    && printf 'allow-scripts=node-pty,@deepseek-ai/dsh-subprocess-local,koffi,protobufjs\n' > /etc/npmrc \
+    && apk add --no-cache python3 make g++
 
 ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY}
+ENV npm_config_build_from_source=true
 
-COPY ./repositories /etc/apk/repositories
+RUN npm install -g --no-audit --no-fund pnpm@12.30.1 \
+    && mkdir -p /out/app-tree/preset-dsh \
+    && npm install -g --prefix /usr/local/opt/dsh/.preset-tmp --no-audit --no-fund --allow-scripts=node-pty,@deepseek-ai/dsh-subprocess-local,koffi,protobufjs @deepseek-ai/dsh@${DSH_VERSION}
 
-# -----------------------------------------------------
+COPY scripts/build-seed.mjs scripts/fix-musl-binaries.sh /build/
 
-FROM dsh-base AS dsh-builder
+# 运行期 store 固定为 /app/pnpm-store（在 /app 下不会被挂载卷覆盖），构建时直接用最终路径写入 .modules.yaml
+ENV PNPM_STORE_DIR=/app/pnpm-store
 
-RUN apk add --no-cache \
-    python3 make g++ \
-    && mkdir -p /usr/local/opt/dsh/ \
-    && printf 'allow-scripts=node-pty\n' > /root/.npmrc \
-    && npm_config_build_from_source=true \
-    && npm install -g \
-    --prefix /usr/local/opt/dsh/ \
-    --no-audit --no-fund \
-    @deepseek-ai/dsh@next
+# 种子用 cp -al 硬链接拷贝到输出树，再把 store mv 进同一输出树，最终单条 COPY 保留硬链接避免双份占空间
+RUN sh /build/fix-musl-binaries.sh /usr/local/opt/dsh \
+    && NPM_REGISTRY="${NPM_REGISTRY}" DSH_PLUGINS="${DSH_PLUGINS}" DSH_PRESET_PREFIX=/usr/local/opt/dsh/.preset-tmp OUT_DIR=/out/seed-stage DSH_INSTALL_DIR=/out/app-tree/preset-dsh PNPM_STORE_DIR=/app/pnpm-store node /build/build-seed.mjs \
+    && mkdir -p /out/app-tree \
+    && (cp -al /out/seed-stage/seed /out/app-tree/seed || cp -a /out/seed-stage/seed /out/app-tree/seed) \
+    && cp /out/seed-stage/version /out/app-tree/version \
+    && mv /app/pnpm-store /out/app-tree/pnpm-store \
+    && rm -rf /out/seed-stage \
+    && sh /build/fix-musl-binaries.sh /out/app-tree/seed \
+    && find /out/app-tree/seed -name '*.log' -type f -delete \
+    && (rm -rf /out/app-tree/seed/logs/* /out/app-tree/seed/cache/* 2>/dev/null || true)
 
-# -----------------------------------------------------
+# ------------------------------------------------------------------
+# 阶段 3：精简最终运行镜像（保留六大语言核心工具链 + Helm + 浏览器 + 中文）
+# ------------------------------------------------------------------
+FROM node:26.15-alpine3.25
 
-FROM dsh-base
+ARG APK_MIRROR
+ARG NPM_REGISTRY
+ARG PIP_INDEX_URL
+ARG EXTRA_APK_PACKAGES
+ARG DSH_PLUGINS
 
-ENV LANG=C.UTF-8 LC_ALL=C.UTF-8
-ENV CHROME_BIN=/usr/bin/chromium
-ENV EGO_LINUX_CHROME=/usr/bin/chromium
-ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 \
+    TZ=Asia/Shanghai \
+    PYTHONUTF8=1 PYTHONIOENCODING=utf-8 PIP_BREAK_SYSTEM_PACKAGES=1 \
+    PIP_INDEX_URL=${PIP_INDEX_URL} UV_INDEX_URL=${PIP_INDEX_URL} \
+    NPM_CONFIG_REGISTRY=${NPM_REGISTRY} DEFAULT_DSH_PLUGINS=${DSH_PLUGINS} \
+    PNPM_STORE_DIR=/app/pnpm-store \
+    JAVA_HOME=/usr/lib/jvm/default-jvm GOPATH=/go \
+    CHROME_BIN=/usr/local/bin/chromium CHROMIUM_PATH=/usr/local/bin/chromium CHROMIUM_BIN=/usr/local/bin/chromium \
+    EGO_LINUX_CHROME=/usr/local/bin/chromium PUPPETEER_EXECUTABLE_PATH=/usr/local/bin/chromium \
+    PUPPETEER_SKIP_DOWNLOAD=true PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
+    NODE_ENV=production PORT=3080 DSH_PORT=3079
 
-RUN apk add --no-cache \
-      docker-cli docker-cli-compose docker-cli-buildx \
-      kubectl kubectl-bash-completion openssh-client-default \
-      rust cargo go openjdk25-jdk maven gradle \
-      python3 py3-pip py3-pytest python3-dev linux-headers build-base \
-      clang23 lld23 cmake samurai pkgconf autoconf automake libtool bison flex \
-      gettext patch gdb strace lsof git git-lfs glab github-cli \
-      curl wget nano jq vim neovim shellcheck ruff yq-go ripgrep fd \
-      fzf bat httpie aria2 ffmpeg procps-ng htop tmux tree less file \
-      coreutils findutils grep sed gawk diffutils rsync xz bzip2 zstd 7zip \
-      unzip zip ca-certificates openssl bash bash-completion tzdata iproute2 \
-      bind-tools iputils netcat-openbsd socat tcpdump iperf3 nmap xvfb xauth \
-      xvfb-run chromium chromium-chromedriver mesa-gbm mesa-dri-gallium mesa-egl mesa-gl \
-      mesa-gles nss alsa-lib cups-libs libxkbcommon xkeyboard-config \
-      fontconfig font-noto-cjk font-noto-emoji font-dejavu font-liberation font-wqy-zenhei \
-      && npm install -g --no-audit --no-fund pnpm \
-      && curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/usr/local/bin sh
+ENV PATH="/usr/local/bin:/go/bin:${JAVA_HOME}/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-COPY --from=dsh-builder /usr/local/opt/dsh/ /usr/local/opt/dsh/
+# 剔除体积大的非核心包与大文件（gradle、clang、gdb、buildx、思源全套字体、jmods、Python 静态库等），保留核心编译与运行能力
+RUN printf '%s\n%s\n' "${APK_MIRROR%/}/v3.25/main" "${APK_MIRROR%/}/v3.25/community" > /etc/apk/repositories \
+    && printf 'allow-scripts=node-pty,@deepseek-ai/dsh-subprocess-local,koffi,protobufjs\n' > /etc/npmrc \
+    && apk add --no-cache \
+       docker-cli docker-cli-compose kubectl helm openssh-client-default \
+       rust cargo rustfmt rust-clippy go openjdk25-jdk maven \
+       python3 py3-pip py3-pytest python3-dev uv linux-headers build-base \
+       cmake ninja pkgconf gettext patch git git-lfs \
+       curl wget nano jq vim ripgrep fd less file procps-ng htop tmux tree \
+       coreutils findutils grep sed gawk diffutils xz zstd unzip zip \
+       ca-certificates openssl bash bash-completion tzdata iproute2 bind-tools iputils netcat-openbsd socat \
+       xvfb xvfb-run xauth chromium chromium-chromedriver mesa-gbm mesa-egl nss alsa-lib cups-libs libxkbcommon \
+       fontconfig font-noto-emoji font-dejavu font-liberation font-wqy-zenhei \
+       tini gcompat ${EXTRA_APK_PACKAGES} \
+    && ln -sfn "$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")" /usr/lib/jvm/default-jvm \
+    && rm -rf "$(readlink -f /usr/lib/jvm/default-jvm)/jmods" \
+       /usr/lib/python3.14/config-*/libpython3.14.a \
+       /usr/bin/lto-dump /usr/share/doc /usr/share/man /usr/share/info /usr/share/vim/vim*/doc \
+    && git config --system --add safe.directory '*' \
+    && git config --system core.quotepath false \
+    && fc-cache -f \
+    && npm install -g --no-audit --no-fund --registry="${NPM_REGISTRY}" pnpm@12.30.1 \
+    && mkdir -p /data /work /go /usr/local/opt/dsh
 
-COPY ./proxy/ /app/proxy/
+COPY scripts/chromium-wrapper.sh /usr/local/bin/chromium
+RUN chmod +x /usr/local/bin/chromium
 
-COPY ./manager/ /app/manager/
+COPY scripts/fix-musl-binaries.sh /usr/local/bin/fix-musl-binaries.sh
+COPY scripts/verify-env.sh /tmp/verify-env.sh
+RUN bash /tmp/verify-env.sh && rm -f /tmp/verify-env.sh && rm -rf /root/.cache /root/.npm
 
-RUN cd /app/proxy \
+# 一次性拷入同一输出树（preset-dsh、seed、pnpm-store、version），保留相互之间的硬链接
+COPY --from=dsh-builder /out/app-tree/ /app/
+
+WORKDIR /app
+COPY package.json /tmp/root-package.json
+RUN node -e "const fs=require('fs');const root=JSON.parse(fs.readFileSync('/tmp/root-package.json','utf8'));const keep=['hono','@hono/node-server','http-proxy','ws','semver','yaml'];const deps={};for(const k of keep)deps[k]=root.dependencies[k];fs.writeFileSync('/app/package.json',JSON.stringify({name:'dsh-admin-runtime',private:true,type:'module',allowScripts:{'node-pty':true},dependencies:deps},null,2));" \
+    && rm -f /tmp/root-package.json \
     && npm install --omit=dev --no-audit --no-fund \
-    && cd /app/manager \
-    && npm install --omit=dev --no-audit --no-fund
+    && npm cache clean --force
+COPY --from=web-builder /build/node_modules/node-pty /app/node_modules/node-pty
+RUN node -e "import('node-pty').then(m=>{const pty=m.default||m;const p=pty.spawn('/bin/sh',['-c','echo PROD_PTY_OK'],{name:'xterm'});let s='';p.onData(d=>{s+=d;});p.onExit(e=>{setTimeout(()=>{console.log('prod pty exitCode='+e.exitCode+' output='+JSON.stringify(s));process.exit(e.exitCode===0&&s.includes('PROD_PTY_OK')?0:1);},300);});setTimeout(()=>{process.exit(1);},10000).unref();})" \
+    && sh /usr/local/bin/fix-musl-binaries.sh /app/preset-dsh \
+    && sh /usr/local/bin/fix-musl-binaries.sh /app/seed
 
+COPY --from=web-builder /build/dist/server/server.js /app/server.js
+COPY --from=web-builder /build/dist/public /app/public
+COPY scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh && mkdir -p /data /work /usr/local/opt/dsh
+
+# 构建期自检：种子启动验证（用 /app/preset-dsh 副本）与入口挂载覆盖自愈 + /root 持久化验证
+COPY scripts/verify-dsh-boot.mjs /tmp/verify-dsh-boot.mjs
+RUN DSH_BIN="/app/preset-dsh/$(cat /app/version)/lib/node_modules/@deepseek-ai/dsh/lib/bin.js" DSH_SEED_DIR=/app/seed VERIFY_PORT=39179 node /tmp/verify-dsh-boot.mjs \
+    && rm -f /tmp/verify-dsh-boot.mjs && rm -rf /root/.cache /root/.npm
+
+COPY scripts/verify-entrypoint.sh /tmp/verify-entrypoint.sh
+RUN sh /tmp/verify-entrypoint.sh && rm -f /tmp/verify-entrypoint.sh
+
+VOLUME ["/data"]
 EXPOSE 3080
 
-CMD ["node", "/app/manager/index.js"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD wget -qO- "http://127.0.0.1:${PORT:-3080}/__admin/healthz" >/dev/null 2>&1 || exit 1
+
+ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/docker-entrypoint.sh"]
+CMD ["node", "--max-old-space-size=192", "/app/server.js"]

@@ -1,0 +1,34 @@
+services:
+  dsh-admin:
+    build:
+      context: .
+      # 可通过环境变量覆盖构建参数，例如 DSH_VERSION=0.3.0-rc.4
+      args:
+        DSH_VERSION: ${DSH_VERSION:-0.3.0-rc.4}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
+        # DSH_PLUGINS: ""   # 取消注释并设为空则不预装第三方插件；也可传自定义列表
+        # APK_MIRROR: https://mirrors.huaweicloud.com/alpine
+        # PIP_INDEX_URL: https://repo.huaweicloud.com/repository/pypi/simple
+    # 镜像标签与预装 DSH 版本一致（DSH_VERSION 同时驱动构建参数与镜像 tag）
+    image: registry.lanaqi.com/containers/dsh-admin:${DSH_VERSION:-0.3.0-rc.4}
+    container_name: dsh-admin
+    ports:
+      - "3080:3080"
+    shm_size: "1gb"
+    environment:
+      TZ: Asia/Shanghai
+      # 设置后密码由环境变量托管；不设置则首次生成随机密码打印在 docker logs 中，支持页面改密
+      # ADMIN_PASSWORD: "please-change-me"
+    volumes:
+      - dsh-data:/data
+      # 持久化在线安装的多个 DSH 版本程序目录（Docker 会自动将镜像预装版本灌入空卷）
+      - dsh-versions:/usr/local/opt/dsh
+      # 挂载本地项目目录作为 DSH 默认工作区（按需修改宿主路径）
+      # - /path/to/your/project:/work
+      # 可选：让容器内工具链调用宿主机 Docker（注意安全风险，默认不开启）
+      # - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
+
+volumes:
+  dsh-data:
+  dsh-versions:

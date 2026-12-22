@@ -1,5 +1,6 @@
 .git
+node_modules
+dist
 *.log
 *.err
-proxy/node_modules
-manager/node_modules
+scripts/sync-wsl.sh
