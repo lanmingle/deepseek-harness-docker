@@ -82,7 +82,7 @@ ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 \
     PIP_INDEX_URL=${PIP_INDEX_URL} UV_INDEX_URL=${PIP_INDEX_URL} \
     NPM_CONFIG_REGISTRY=${NPM_REGISTRY} DEFAULT_DSH_PLUGINS=${DSH_PLUGINS} \
     PNPM_STORE_DIR=/app/pnpm-store \
-    JAVA_HOME=/usr/lib/jvm/default-jvm GOPATH=/go \
+    JAVA_HOME=/usr/lib/jvm/default-jvm GOPATH=/data/go \
     CHROME_BIN=/usr/local/bin/chromium CHROMIUM_PATH=/usr/local/bin/chromium CHROMIUM_BIN=/usr/local/bin/chromium \
     EGO_LINUX_CHROME=/usr/local/bin/chromium PUPPETEER_EXECUTABLE_PATH=/usr/local/bin/chromium \
     PUPPETEER_SKIP_DOWNLOAD=true PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
@@ -113,7 +113,7 @@ RUN printf '%s\n%s\n' "${APK_MIRROR%/}/v3.25/main" "${APK_MIRROR%/}/v3.25/commun
     && git config --system core.quotepath false \
     && fc-cache -f \
     && npm install -g --no-audit --no-fund --registry="${NPM_REGISTRY}" pnpm@12.30.1 \
-    && mkdir -p /data /work /go /usr/local/opt/dsh
+    && mkdir -p /data /work /usr/local/opt/dsh
 
 COPY scripts/chromium-wrapper.sh /usr/local/bin/chromium
 RUN chmod +x /usr/local/bin/chromium
