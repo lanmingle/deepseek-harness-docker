@@ -39,6 +39,8 @@ export interface CustomConfigMeta {
   /** handle 函数的业务处理逻辑。
    */
   path: string;
+  /** 可选的多个候选路径（按顺序优先选用已存在的文件） */
+  candidatePaths?: string[];
   /** handle 函数的业务处理逻辑。
    */
   note: string;

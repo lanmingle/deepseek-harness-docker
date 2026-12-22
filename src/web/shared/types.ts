@@ -461,6 +461,12 @@ export interface ToolProfileMeta {
   /** handle 函数的业务处理逻辑。
    */
   path: string;
+  // 可选候选路径列表（多候选档案）
+  /** 候选路径列表 */
+  candidates?: string[];
+  // 自定义档案的候选路径配置
+  /** 自定义候选路径配置 */
+  candidatePaths?: string[];
   // 语法类型
   /** handle 函数的业务处理逻辑。
    */
@@ -537,7 +543,7 @@ export interface MemoryBreakdown {
   pluginTotalRss: number;
   /** 终端会话合计常驻内存 */
   terminalTotalRss: number;
-  /** 其它辅助进程合计常驻内存 */
+  /** 其他辅助进程合计常驻内存 */
   otherTotalRss: number;
   /** 可见进程合计常驻内存 */
   totalRss: number;

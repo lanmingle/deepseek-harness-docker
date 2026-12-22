@@ -73,9 +73,10 @@ export function TextFileDialog(props: TextFileDialogProps) {
 
   /** return  字段配置 */
   return (
-    <Modal open={Boolean(filePath)} title={`编辑文件：${filePath || ''}`} onClose={onClose} maxWidth={960}
+    <Modal open={Boolean(filePath)} title="弹窗编辑文件" onClose={onClose} maxWidth={960}
       footer={<ModalFooter onCancel={onClose} onConfirm={handleSave} confirmText="保存文件" />}>
-      {loading ? <p className="text-xs text-slate-500">正在读取文件内容...</p> : <Textarea rows={22} value={content} onChange={(e) => setContent(e.target.value)} />}
+      <p className="text-xs font-mono text-slate-500 mb-2 break-all">{filePath || ''}</p>
+      {loading ? <p className="text-xs text-slate-500">正在读取文件内容…</p> : <Textarea rows={22} value={content} onChange={(e) => setContent(e.target.value)} />}
     </Modal>
   );
 }

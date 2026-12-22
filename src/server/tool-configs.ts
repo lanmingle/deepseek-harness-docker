@@ -7,6 +7,12 @@ import { getConfig, updateConfig, type CustomConfigMeta } from './config';
 import { HttpError } from './http-error';
 import { paths } from './paths';
 
+// 扩展工具配置档案定义文件路径（放在持久化数据卷内，编辑后立即生效，无需改代码）
+/** 返回扩展工具配置档案定义文件路径。
+ * @returns 扩展定义文件绝对路径
+ */
+const externalProfilesFile = (): string => path.join(paths.dataDir, 'tool-profiles.json');
+
 // 每个配置档案最多保留的历史备份份数（超出后删最旧）
 const MAX_BACKUPS_PER_KEY = 10;
 // 返回当前运行用户主目录，默认容器内为 /root
@@ -26,6 +32,53 @@ const expandHome = (p: string): string => {
     return userHome();
   }
   return p.startsWith('~/') ? path.join(userHome(), p.slice(2)) : p;
+};
+/** 规范化自定义配置的候选路径列表（支持 ~ 展开，必须为绝对路径）。
+ * @param inputPath 主路径
+ * @param inputPaths 可选候选路径数组
+ * @returns 去重后的绝对路径数组
+ */
+const normalizeCustomPaths = (inputPath: string, inputPaths?: string[]): string[] => {
+  // 局部变量 rawList 用于当前步骤处理
+  const rawList = Array.isArray(inputPaths) && inputPaths.length ? inputPaths : (inputPath ? [inputPath] : []);
+  // 局部变量 out 用于当前步骤处理
+  const out: string[] = [];
+  // 遍历集合逐项处理
+  // 控制分支处理说明
+  /** for  字段配置 */
+  for (const raw of rawList) {
+    // 局部变量 text 用于当前步骤处理
+    const text = String(raw || '').trim();
+    // 空项跳过
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (!text) {
+      continue;
+    }
+    // 局部变量 expanded 用于当前步骤处理
+    const expanded = expandHome(text);
+    // 文件路径必须为绝对路径
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (!expanded.startsWith('/')) {
+      throw new HttpError(400, '文件路径必须是绝对路径（以 / 开头）');
+    }
+    // 局部变量 resolved 用于当前步骤处理
+    const resolved = path.resolve(expanded);
+    // 条件满足时执行对应分支处理
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (!out.includes(resolved)) {
+      out.push(resolved);
+    }
+  }
+  // 至少需要一个有效路径
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (!out.length) {
+    throw new HttpError(400, '文件路径必须是绝对路径（以 / 开头）');
+  }
+  return out;
 };
 // 备份根目录（位于持久化数据卷内统一 backups/tool-configs 子目录）
 /** backupRoot 函数的业务处理逻辑。
@@ -86,6 +139,87 @@ const materializeProfile = (seed: BuiltinProfileSeed): ToolProfileDef => {
   return { key: seed.key, group: seed.group, name: seed.name, path: picked, candidates, syntax: seed.syntax, hint: seed.hint };
 };
 
+/** 读取 /data/tool-profiles.json 中用户自定义的工具档案定义并转换为种子列表。
+ * @returns 外部扩展档案种子数组
+ */
+const readExternalProfileSeeds = (): BuiltinProfileSeed[] => {
+  // 局部变量 file 用于当前步骤处理
+  const file = externalProfilesFile();
+  // 条件满足时执行对应分支处理
+  // 控制分支处理说明
+  /** if  字段配置 */
+  if (!fs.existsSync(file)) {
+    return [];
+  }
+  // 尝试执行下方操作，异常时交由捕获块处理
+  try {
+    // 局部变量 parsed 用于当前步骤处理
+    const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+    // 局部变量 rawList 用于当前步骤处理
+    const rawList: unknown[] = Array.isArray(parsed)
+      ? parsed
+      : (parsed && typeof parsed === 'object' && Array.isArray((parsed as { profiles?: unknown }).profiles))
+        ? ((parsed as { profiles: unknown[] }).profiles)
+        : [];
+    // 局部变量 out 用于当前步骤处理
+    const out: BuiltinProfileSeed[] = [];
+    // 遍历集合逐项处理
+    // 控制分支处理说明
+    /** for  字段配置 */
+    for (const item of rawList) {
+      // 条件满足时执行对应分支处理
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (!item || typeof item !== 'object') {
+        continue;
+      }
+      // 局部变量 obj 用于当前步骤处理
+      const obj = item as Record<string, unknown>;
+      // 局部变量 key 用于当前步骤处理
+      const key = typeof obj.key === 'string' ? obj.key.trim() : '';
+      // 键名仅允许安全字符，避免与 custom: 前缀或非法路径冲突
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (!key || !/^[a-zA-Z0-9_-]+$/.test(key)) {
+        continue;
+      }
+      // 局部变量 seedPaths 用于当前步骤处理
+      const seedPaths = Array.isArray(obj.paths)
+        ? obj.paths.map((x) => String(x || '').trim()).filter(Boolean)
+        : (typeof obj.path === 'string' && obj.path.trim() ? [obj.path.trim()] : []);
+      // 无有效路径的定义跳过
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (!seedPaths.length) {
+        continue;
+      }
+      out.push({
+        key,
+        // 配置对象字段项
+        /** group 字段配置 */
+        group: typeof obj.group === 'string' && obj.group.trim() ? obj.group.trim() : '扩展',
+        // 配置对象字段项
+        /** name 字段配置 */
+        name: typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : key,
+        // 配置对象字段项
+        /** paths 字段配置 */
+        paths: seedPaths,
+        // 配置对象字段项
+        /** syntax 字段配置 */
+        syntax: typeof obj.syntax === 'string' && obj.syntax.trim() ? obj.syntax.trim() : 'text',
+        // 配置对象字段项
+        /** hint 字段配置 */
+        hint: typeof obj.hint === 'string' ? obj.hint : '',
+      });
+    }
+    return out;
+  // 捕获上方操作抛出的异常并执行恢复或错误处理
+  } catch (e) {
+    console.error('[manager] 读取工具配置扩展定义失败:', e instanceof Error ? e.message : String(e));
+    return [];
+  }
+};
+
 /** 构建内置工具配置档案列表。
  * @returns 内置档案定义数组
  */
@@ -98,16 +232,35 @@ const buildBuiltinProfiles = (): ToolProfileDef[] => {
   if (process.env.PIP_CONFIG_FILE) {
     pipPaths.unshift(process.env.PIP_CONFIG_FILE);
   }
-  return [
-    materializeProfile({ key: 'maven-settings', group: 'Maven', name: 'Maven settings.xml', paths: ['~/.m2/settings.xml'], syntax: 'xml', hint: '配置 Maven 镜像仓库（如阿里云镜像）、代理与私服认证，保存前自动备份。' }),
-    materializeProfile({ key: 'npm-user', group: 'npm', name: 'npm 用户配置 ~/.npmrc', paths: ['~/.npmrc'], syntax: 'ini', hint: '全局 npm/pnpm 默认配置（registry、代理、allow-scripts 等），键值对一行一项。' }),
-    materializeProfile({ key: 'npm-work', group: 'npm', name: 'npm 项目配置 /work/.npmrc', paths: ['/work/.npmrc'], syntax: 'ini', hint: '工作区项目级 .npmrc，优先于用户级配置。' }),
-    materializeProfile({ key: 'ssh-config', group: 'SSH', name: 'SSH 客户端 config', paths: ['~/.ssh/config'], syntax: 'ssh', hint: '定义 SSH 主机别名 Host / HostName / User / Port / IdentityFile。' }),
-    materializeProfile({ key: 'ssh-authorized', group: 'SSH', name: 'SSH 授权公钥 authorized_keys', paths: ['~/.ssh/authorized_keys'], syntax: 'lines', hint: '允许登录容器的公钥列表，每行一把公钥。' }),
-    materializeProfile({ key: 'git-global', group: 'Git', name: 'Git 全局配置', paths: ['~/.gitconfig', '~/.config/git/config'], syntax: 'ini', hint: 'Git 全局 user.name、user.email、alias、core 等配置（保存时自动做语法校验）；同时兼容 ~/.config/git/config。' }),
-    materializeProfile({ key: 'pip-conf', group: 'Python', name: 'pip 配置 pip.conf', paths: pipPaths, syntax: 'ini', hint: 'pip 用户级配置（[global] 下 index-url 等；自动识别 ~/.config/pip/pip.conf、~/.pip/pip.conf 及 PIP_CONFIG_FILE）。' }),
-    materializeProfile({ key: 'docker-config', group: 'Docker', name: 'Docker 客户端 config.json', paths: ['~/.docker/config.json'], syntax: 'json', hint: 'Docker 客户端镜像仓库认证与代理配置（JSON 格式保存前自动校验）。' }),
+  // 局部变量 seeds 用于当前步骤处理
+  const seeds: BuiltinProfileSeed[] = [
+    { key: 'maven-settings', group: 'Maven', name: 'Maven settings.xml', paths: ['~/.m2/settings.xml'], syntax: 'xml', hint: '配置 Maven 镜像仓库（如阿里云镜像）、代理与私服认证，保存前自动备份。' },
+    { key: 'npm-user', group: 'npm', name: 'npm 用户配置 ~/.npmrc', paths: ['~/.npmrc'], syntax: 'ini', hint: '全局 npm/pnpm 默认配置（registry、代理、allow-scripts 等），键值对一行一项。' },
+    { key: 'npm-work', group: 'npm', name: 'npm 项目配置 /work/.npmrc', paths: ['/work/.npmrc'], syntax: 'ini', hint: '工作区项目级 .npmrc，优先于用户级配置。' },
+    { key: 'ssh-config', group: 'SSH', name: 'SSH 客户端 config', paths: ['~/.ssh/config'], syntax: 'ssh', hint: '定义 SSH 主机别名 Host / HostName / User / Port / IdentityFile。' },
+    { key: 'ssh-authorized', group: 'SSH', name: 'SSH 授权公钥 authorized_keys', paths: ['~/.ssh/authorized_keys'], syntax: 'lines', hint: '允许登录容器的公钥列表，每行一把公钥。' },
+    { key: 'git-global', group: 'Git', name: 'Git 全局配置', paths: ['~/.gitconfig', '~/.config/git/config'], syntax: 'ini', hint: 'Git 全局 user.name、user.email、alias、core 等配置（保存时自动做语法校验）；同时兼容 ~/.config/git/config。' },
+    { key: 'pip-conf', group: 'Python', name: 'pip 配置 pip.conf', paths: pipPaths, syntax: 'ini', hint: 'pip 用户级配置（[global] 下 index-url 等；自动识别 ~/.config/pip/pip.conf、~/.pip/pip.conf 及 PIP_CONFIG_FILE）。' },
+    { key: 'docker-config', group: 'Docker', name: 'Docker 客户端 config.json', paths: ['~/.docker/config.json'], syntax: 'json', hint: 'Docker 客户端镜像仓库认证与代理配置（JSON 格式保存前自动校验）。' },
   ];
+  // 合并 /data/tool-profiles.json 的自定义与覆盖定义，支持不改代码扩展新工具类型
+  // 遍历集合逐项处理
+  // 控制分支处理说明
+  /** for  字段配置 */
+  for (const ext of readExternalProfileSeeds()) {
+    // 局部变量 idx 用于当前步骤处理
+    const idx = seeds.findIndex((s) => s.key === ext.key);
+    // 条件满足时执行对应分支处理
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (idx >= 0) {
+      seeds[idx] = ext;
+    }
+    else {
+      seeds.push(ext);
+    }
+  }
+  return seeds.map(materializeProfile);
 };
 
 /** safeKeyDir 处理逻辑。
@@ -140,10 +293,17 @@ export const resolveProfileKey = (key: string): { def: ToolProfileDef; isCustom:
     // 控制分支处理说明
     /** if  字段配置 */
     if (meta) {
+      // 自定义档案同样支持多候选路径，优先选用实际存在的文件
+      // 局部变量 candidates 用于当前步骤处理
+      const candidates = meta.candidatePaths && meta.candidatePaths.length
+        ? meta.candidatePaths.map((p) => path.resolve(expandHome(p)))
+        : [path.resolve(expandHome(meta.path))];
+      // 局部变量 picked 用于当前步骤处理
+      const picked = candidates.find((p) => fs.existsSync(p)) || candidates[0];
       return {
         // 配置对象字段项
         /** def 字段配置 */
-        def: { key, group: '自定义', name: meta.name, path: meta.path, candidates: [meta.path], syntax: 'text', hint: meta.note || '用户登记的自定义配置文件' },
+        def: { key, group: '自定义', name: meta.name, path: picked, candidates, syntax: 'text', hint: meta.note || '用户登记的自定义配置文件' },
         // 配置对象字段项
         /** isCustom 字段配置 */
         isCustom: true,
@@ -531,11 +691,15 @@ export const listBuiltinProfiles = (): Record<string, unknown>[] => {
  */
 export const listCustomProfiles = (): Record<string, unknown>[] => {
   return getConfig().customConfigs.map((c) => {
+    // 局部变量 candidates 用于当前步骤处理
+    const candidates = c.candidatePaths && c.candidatePaths.length ? c.candidatePaths.map((p) => path.resolve(expandHome(p))) : [c.path];
+    // 局部变量 picked 用于当前步骤处理
+    const picked = candidates.find((p) => fs.existsSync(p)) || candidates[0];
     // 局部变量 exists 用于当前步骤处理
-    const exists = fs.existsSync(c.path);
+    const exists = fs.existsSync(picked);
     // 文件或进程状态信息，供后续处理使用
-    const st = exists ? fs.statSync(c.path) : null;
-    return { ...c, key: `custom:${c.id}`, exists, size: st ? st.size : 0, mtime: st ? st.mtime.toISOString() : null };
+    const st = exists ? fs.statSync(picked) : null;
+    return { ...c, key: `custom:${c.id}`, path: picked, candidates, exists, size: st ? st.size : 0, mtime: st ? st.mtime.toISOString() : null };
   });
 };
 
@@ -543,17 +707,13 @@ export const listCustomProfiles = (): Record<string, unknown>[] => {
  * @param input input 入参
  * @returns 处理结果
  */
-export const createCustomProfile = (input: { name: string; path: string; note?: string }): CustomConfigMeta => {
+export const createCustomProfile = (input: { name: string; path?: string; paths?: string[]; note?: string }): CustomConfigMeta => {
+  // 局部变量 paths 用于当前步骤处理
+  const paths = normalizeCustomPaths(String(input.path || ''), input.paths);
   // 局部变量 cleanPath 用于当前步骤处理
-  const cleanPath = path.resolve(String(input.path || '').trim());
+  const cleanPath = paths[0];
   // 局部变量 cleanName 用于当前步骤处理
   const cleanName = String(input.name || '').trim() || path.basename(cleanPath);
-  // 条件满足时执行对应分支处理
-  // 控制分支处理说明
-  /** if  字段配置 */
-  if (!input.path || !String(input.path).startsWith('/')) {
-    throw new HttpError(400, '文件路径必须是绝对路径（以 / 开头）');
-  }
   // 元数据信息对象，供后续处理使用
   const meta: CustomConfigMeta = {
     // 配置对象字段项
@@ -565,6 +725,9 @@ export const createCustomProfile = (input: { name: string; path: string; note?: 
     // 配置对象字段项
     /** path 字段配置 */
     path: cleanPath,
+    // 配置对象字段项
+    /** candidatePaths 字段配置 */
+    candidatePaths: paths.length > 1 ? paths : undefined,
     // 配置对象字段项
     /** note 字段配置 */
     note: String(input.note || ''),
@@ -581,7 +744,7 @@ export const createCustomProfile = (input: { name: string; path: string; note?: 
  * @param id id 入参
  * @param patch patch 入参
  */
-export const updateCustomProfile = (id: string, patch: Partial<Pick<CustomConfigMeta, 'name' | 'path' | 'note'>>): void => {
+export const updateCustomProfile = (id: string, patch: Partial<Pick<CustomConfigMeta, 'name' | 'path' | 'note'>> & { paths?: string[] }): void => {
   /** updateConfig 字段配置 */
   updateConfig((c) => {
     // 当前处理的条目对象，供后续处理使用
@@ -604,11 +767,22 @@ export const updateCustomProfile = (id: string, patch: Partial<Pick<CustomConfig
     if (patch.note !== undefined) {
       item.note = String(patch.note);
     }
-    // 条件满足时执行对应分支处理
+    // 候选路径或单路径更新时重新规范化
     // 控制分支处理说明
     /** if  字段配置 */
-    if (patch.path !== undefined && String(patch.path).startsWith('/')) {
-      item.path = path.resolve(patch.path);
+    if (patch.paths !== undefined || patch.path !== undefined) {
+      // 局部变量 paths 用于当前步骤处理
+      const paths = normalizeCustomPaths(patch.path !== undefined ? String(patch.path) : item.path, patch.paths);
+      item.path = paths[0];
+      // 条件满足时执行对应分支处理
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (paths.length > 1) {
+        item.candidatePaths = paths;
+      }
+      else {
+        delete item.candidatePaths;
+      }
     }
   });
 };

@@ -91,52 +91,52 @@ export function CleanupPage() {
 
   /** return  字段配置 */
   return (
-    <Card title="数据清理（集中释放磁盘空间，不影响已安装配置）">
-      <p className="text-xs text-slate-500 mb-4">所有清理动作均针对日志、缓存、临时目录和孤儿数据。涉及覆盖/删除环境的业务操作请前往「环境管理」「存储管理」，那里会自动备份。</p>
+    <Card title="数据清理">
+      <p className="text-xs text-slate-500 mb-4">以下操作仅清理日志、缓存、临时目录与孤儿数据，不影响已安装的程序与配置。环境删除与重置请在「环境管理」中操作，系统会自动备份。</p>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead><tr className="text-left text-xs text-slate-500 bg-slate-50 border-b border-line"><th className="py-2 px-2">清理项目</th><th className="px-2">作用与影响</th><th className="px-2">操作</th></tr></thead>
           <tbody>
             <tr className="border-b border-slate-100">
-              <td className="py-3 px-2 font-medium">清空运行日志（当前 {formatBytes(ov?.log.size)}）</td>
-              <td className="px-2 text-xs text-slate-500">截断 dsh.log 内容，不影响运行中的进程与任何配置。</td>
-              <td className="px-2"><div className="flex gap-2"><a href="/__admin/api/storage/download-log" className="px-2.5 py-1 text-xs rounded-lg border border-slate-300 bg-white">先下载日志</a><Button size="sm" onClick={() => runClean('log', '确认清空 DSH 运行日志文件内容？')}>清空日志</Button></div></td>
+              <td className="py-3 px-2 font-medium">运行日志（当前 {formatBytes(ov?.log.size)}）</td>
+              <td className="px-2 text-xs text-slate-500">清空 dsh.log 内容，不影响运行中的进程与配置。</td>
+              <td className="px-2"><div className="flex gap-2"><a href="/__admin/api/storage/download-log" className="px-2.5 py-1 text-xs rounded-lg border border-slate-300 bg-white">下载日志</a><Button size="sm" onClick={() => runClean('log', '确认清空 DSH 运行日志？')}>清空日志</Button></div></td>
             </tr>
             <tr className="border-b border-slate-100">
               <td className="py-3 px-2 font-medium">插件诊断日志</td>
-              <td className="px-2 text-xs text-slate-500">清理未运行环境 profile 下 .plugin-manager/logs 诊断文本（不动锁文件与依赖）。</td>
-              <td className="px-2"><Button size="sm" onClick={() => runClean('plugin-logs', '确认清理全部未运行环境的插件管理诊断日志？')}>清理诊断日志</Button></td>
+              <td className="px-2 text-xs text-slate-500">清理未运行环境 profile 下的 .plugin-manager/logs 诊断日志，不改动依赖与锁文件。</td>
+              <td className="px-2"><Button size="sm" onClick={() => runClean('plugin-logs', '确认清理全部未运行环境的插件诊断日志？')}>清理诊断日志</Button></td>
             </tr>
             <tr className="border-b border-slate-100">
-              <td className="py-3 px-2 font-medium">安装临时残留（{ov?.tempDirs.count || 0} 个）</td>
-              <td className="px-2 text-xs text-slate-500">删除在线安装中断或失败遗留的临时目录，不动正式程序目录。</td>
-              <td className="px-2"><Button size="sm" onClick={() => runClean('temp-dirs', '确认删除安装临时残留目录？')}>清理临时目录</Button></td>
+              <td className="py-3 px-2 font-medium">安装临时目录（{ov?.tempDirs.count || 0} 个）</td>
+              <td className="px-2 text-xs text-slate-500">删除在线安装中断或失败遗留的临时目录，不影响已安装程序。</td>
+              <td className="px-2"><Button size="sm" onClick={() => runClean('temp-dirs', '确认删除安装临时目录？')}>清理临时目录</Button></td>
             </tr>
             <tr className="border-b border-slate-100">
               <td className="py-3 px-2 font-medium">环境孤儿依赖</td>
-              <td className="px-2 text-xs text-slate-500">对选定的未运行环境执行官方 pnpm prune，清除不再被 package.json 引用的多余包文件。</td>
+              <td className="px-2 text-xs text-slate-500">对选定的未运行环境执行 pnpm prune，清理 package.json 未引用的多余依赖。</td>
               <td className="px-2">
                 {envsLoading ? (
-                  <span className="text-xs text-slate-400">正在扫描未运行环境...</span>
+                  <span className="text-xs text-slate-400">正在扫描未运行环境…</span>
                 ) : envs.length ? (
                   <div className="flex items-center gap-2">
                     <Select className="w-44" value={targetEnvId} onChange={(e) => setTargetEnvId(e.target.value)}>{envs.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</Select>
-                    <Button size="sm" disabled={!targetEnvId} onClick={() => runClean('prune-deps', '对所选环境执行 pnpm prune 清理多余依赖文件？')}>执行清理</Button>
+                    <Button size="sm" disabled={!targetEnvId} onClick={() => runClean('prune-deps', '对所选环境执行 pnpm prune 清理多余依赖？')}>执行清理</Button>
                   </div>
                 ) : (
-                  <span className="text-xs text-slate-400">暂无未运行环境，无需清理孤儿依赖</span>
+                  <span className="text-xs text-slate-400">暂无未运行环境</span>
                 )}
               </td>
             </tr>
             <tr className="border-b border-slate-100">
               <td className="py-3 px-2 font-medium">包管理缓存（{formatBytes(ov?.pnpmStore.size)}）</td>
-              <td className="px-2 text-xs text-slate-500">执行 pnpm store prune 清理共享缓存，不影响已安装插件运行。</td>
+              <td className="px-2 text-xs text-slate-500">执行 pnpm store prune 清理共享缓存，不影响已安装插件。</td>
               <td className="px-2"><Button size="sm" onClick={() => runClean('prune-store', '确认清理 pnpm 全局下载缓存？')}>清理包缓存</Button></td>
             </tr>
             <tr>
               <td className="py-3 px-2 font-medium">未引用程序版本</td>
-              <td className="px-2 text-xs text-slate-500">删除未被任何环境引用的在线安装程序目录（预装版本跳过）。</td>
-              <td className="px-2"><Button size="sm" onClick={() => runClean('prune-programs', '确认清理未被引用的程序版本目录？')}>清理未引用版本</Button></td>
+              <td className="px-2 text-xs text-slate-500">删除未被任何环境引用的在线安装程序版本，预装版本保留。</td>
+              <td className="px-2"><Button size="sm" onClick={() => runClean('prune-programs', '确认清理未被引用的程序版本？')}>清理未引用版本</Button></td>
             </tr>
           </tbody>
         </table>

@@ -81,7 +81,7 @@ export function EditEnvDialog(props: EditEnvDialogProps) {
       <div className="space-y-3">
         <div><label className="block text-xs font-medium mb-1">环境名称</label><Input value={name} onChange={(e) => setName(e.target.value)} /></div>
         <div><label className="block text-xs font-medium mb-1">备注</label><Input value={note} onChange={(e) => setNote(e.target.value)} /></div>
-        <div><label className="block text-xs font-medium mb-1">工作目录（绝对路径，运行中不可改）</label><Input value={workDir} disabled={env.running} onChange={(e) => setWorkDir(e.target.value)} /></div>
+        <div><label className="block text-xs font-medium mb-1">工作目录（绝对路径，运行中的环境不可修改）</label><Input value={workDir} disabled={env.running} onChange={(e) => setWorkDir(e.target.value)} /></div>
       </div>
     </Modal>
   );

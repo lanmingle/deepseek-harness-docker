@@ -114,7 +114,7 @@ export function AppLayout() {
     try {
       await request('/dsh/restart', { method: 'POST' });
       /** showToast 字段配置 */
-      showToast('正在重启 DSH...', 'success');
+      showToast('正在重启 DSH 服务', 'success');
       /** setTimeout 字段配置 */
       setTimeout(() => { void fetchState(); }, 500);
     // 当前语句或控制分支的作用说明
@@ -168,7 +168,7 @@ export function AppLayout() {
         </nav>
         <div className="p-3 border-t border-line text-xs text-slate-500">
           <div>预装版本 {status?.presetVersion || '-'}</div>
-          <div className="mt-0.5">严格单实例 · 端口 3080</div>
+          <div className="mt-0.5">单实例模式 · 端口 3080</div>
         </div>
       </aside>
 
@@ -176,7 +176,7 @@ export function AppLayout() {
         <header className="bg-white border-b border-line px-5 py-3 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-20">
           <div className="flex items-center gap-3 flex-wrap">
             {status ? <DshStateBadge state={status.dsh.state} httpReady={status.dsh.httpReady} /> : <DshStateBadge state="starting" />}
-            {curEnv && <span className="text-xs px-2.5 py-1 rounded-full bg-blue-50 text-blue-700">当前：{curEnv.name} · DSH {curEnv.dshVersion}</span>}
+            {curEnv && <span className="text-xs px-2.5 py-1 rounded-full bg-blue-50 text-blue-700">当前环境：{curEnv.name} · DSH {curEnv.dshVersion}</span>}
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <a href="/" target="_blank" rel="noopener" className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-700 border border-slate-300 bg-white hover:bg-slate-50">{t('openDsh')}</a>

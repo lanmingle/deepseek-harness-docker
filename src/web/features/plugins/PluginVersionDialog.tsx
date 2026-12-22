@@ -111,7 +111,7 @@ export function PluginVersionDialog(props: PluginVersionDialogProps) {
     // 控制分支处理说明
     /** if  字段配置 */
     if (chosen && chosen.compat === 'incompatible') {
-      exempt = await confirmAction({ title: '版本不兼容确认', message: `${name}@${target} 声明与当前环境 DSH 不兼容。是否授权豁免强行安装？`, danger: true });
+      exempt = await confirmAction({ title: '版本不兼容确认', message: `${name}@${target} 声明与当前环境 DSH 不兼容，是否授权豁免并安装？`, danger: true });
       // 条件满足时执行对应分支处理
       // 控制分支处理说明
       /** if  字段配置 */
@@ -136,16 +136,16 @@ export function PluginVersionDialog(props: PluginVersionDialogProps) {
 
   /** return  字段配置 */
   return (
-    <Modal open={Boolean(name)} title={`插件版本升级 / 降级：${name || ''}`} onClose={onClose} maxWidth={760}
-      footer={<ModalFooter onCancel={onClose} onConfirm={handleSubmit} confirmText="切换到此版本" />}>
-      <p className="text-xs text-slate-500 mb-3">当前已装版本：<strong>{currentVersion}</strong>（高于当前为升级，低于当前为降级）</p>
+    <Modal open={Boolean(name)} title={`变更插件版本：${name || ''}`} onClose={onClose} maxWidth={760}
+      footer={<ModalFooter onCancel={onClose} onConfirm={handleSubmit} confirmText="确认切换" />}>
+      <p className="text-xs text-slate-500 mb-3">当前版本：<strong>{currentVersion}</strong>（高于当前版本为升级，低于当前版本为降级）</p>
       <div className="flex flex-wrap gap-2 mb-3">
         <Input className="!w-56" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="选择或输入目标版本号" />
-        <button type="button" className="px-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white cursor-pointer" onClick={handlePickBest}>自动选兼容最新版</button>
+        <button type="button" className="px-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white cursor-pointer" onClick={handlePickBest}>选择兼容的最新版本</button>
       </div>
       <div className="max-h-72 overflow-y-auto border border-line rounded-lg">
         <table className="w-full text-xs">
-          <thead className="bg-slate-50 text-slate-500"><tr><th className="py-1.5 px-2 text-left"></th><th className="text-left">版本</th><th className="text-left">标签/时间</th><th className="text-left">兼容</th><th className="text-left">方向</th></tr></thead>
+          <thead className="bg-slate-50 text-slate-500"><tr><th className="py-1.5 px-2 text-left"></th><th className="text-left">版本</th><th className="text-left">标签与时间</th><th className="text-left">兼容</th><th className="text-left">方向</th></tr></thead>
           <tbody>
             {versions.map((v) => (
               <tr key={v.version} className="border-t border-slate-100">
@@ -153,10 +153,10 @@ export function PluginVersionDialog(props: PluginVersionDialogProps) {
                 <td className="font-mono">{v.version}</td>
                 <td>{v.tags.map((t) => <Badge key={t} tone="blue">{t}</Badge>)} <span className="text-slate-400">{(v.publishedAt || '').slice(0, 10)}</span></td>
                 <td><CompatBadge status={v.compat} /></td>
-                <td className="text-slate-500">{v.version === currentVersion ? '当前已装' : '可切换'}</td>
+                <td className="text-slate-500">{v.version === currentVersion ? '当前版本' : '可切换'}</td>
               </tr>
             ))}
-            {loading && <tr><td colSpan={5} className="py-4 text-center text-slate-400">加载版本列表中...</td></tr>}
+            {loading && <tr><td colSpan={5} className="py-4 text-center text-slate-400">正在加载版本列表…</td></tr>}
           </tbody>
         </table>
       </div>

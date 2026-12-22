@@ -83,7 +83,7 @@ export function PluginSyncDialog(props: PluginSyncDialogProps) {
     // 条件满足时执行对应分支处理
     // 控制分支处理说明
     /** if  字段配置 */
-    if (!effectiveTarget) { showToast('没有可同步的目标环境', 'error'); return; }
+    if (!effectiveTarget) { showToast('暂无可同步的目标环境', 'error'); return; }
     // 调用返回的结果对象，供后续处理使用
     const r = await request<{ taskId: string }>('/plugins/sync', { method: 'POST', body: { sourceEnvId: sourceEnv.id, targetEnvId: effectiveTarget, mode, onIncompat, dryRun: false } });
     /** onClose 字段配置 */
@@ -94,7 +94,7 @@ export function PluginSyncDialog(props: PluginSyncDialogProps) {
 
   /** return  字段配置 */
   return (
-    <Modal open={Boolean(sourceEnv)} title={`同步插件清单（源：${sourceEnv.name}）`} onClose={onClose} maxWidth={700}
+    <Modal open={Boolean(sourceEnv)} title={`同步插件清单（来源：${sourceEnv.name}）`} onClose={onClose} maxWidth={700}
       footer={<ModalFooter onCancel={onClose} onConfirm={handleExecute} confirmText="执行同步" />}>
       <div className="space-y-3 text-sm">
         <div><label className="block text-xs mb-1">目标环境</label>
@@ -102,13 +102,13 @@ export function PluginSyncDialog(props: PluginSyncDialogProps) {
         </div>
         <div><label className="block text-xs mb-1">同步模式</label>
           <Select className="w-full" value={mode} onChange={(e) => setMode(e.target.value as 'merge' | 'exact')}>
-            <option value="merge">合并同步（只补缺失、更新不一致，保留目标多余插件）</option>
-            <option value="exact">完全一致（额外卸载目标多出的第三方插件）</option>
+            <option value="merge">合并同步（补充缺失项并更新版本不一致项，保留目标环境其余插件）</option>
+            <option value="exact">完全同步（卸载目标环境多余的第三方插件）</option>
           </Select>
         </div>
-        <div><label className="block text-xs mb-1">遇到不兼容项</label>
+        <div><label className="block text-xs mb-1">不兼容项处理</label>
           <Select className="w-full" value={onIncompat} onChange={(e) => setOnIncompat(e.target.value as 'best' | 'skip')}>
-            <option value="best">尝试自动换为兼容目标 DSH 的版本</option>
+            <option value="best">自动更换为兼容目标 DSH 的版本</option>
             <option value="skip">跳过不兼容项并在结果中列出</option>
           </Select>
         </div>

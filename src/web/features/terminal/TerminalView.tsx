@@ -164,7 +164,7 @@ export function TerminalView(props: TerminalViewProps) {
             term.write(msg.data);
           // 上方条件不满足时执行备选分支处理
           } else if (msg.type === 'exit') {
-            term.write('\r\n\x1b[33m[会话已退出，可关闭此标签或新建终端]\x1b[0m\r\n');
+            term.write('\r\n\x1b[33m[会话已退出，可关闭标签或新建终端]\x1b[0m\r\n');
             callbacksRef.current.onExit(tabKey);
           // 上方条件不满足时执行备选分支处理
           } else if (msg.type === 'error') {
@@ -178,7 +178,7 @@ export function TerminalView(props: TerminalViewProps) {
         // 控制分支处理说明
         /** if  字段配置 */
         if (!disposed) {
-          term.write('\r\n\x1b[90m[连接已断开，切换到该标签可自动重连]\x1b[0m\r\n');
+          term.write('\r\n\x1b[90m[连接已断开，切换到该标签时将自动重连]\x1b[0m\r\n');
         }
       };
     };

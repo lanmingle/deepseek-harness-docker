@@ -67,7 +67,7 @@ export function LoginPage() {
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 via-slate-50 to-slate-100 p-4">
       <Card className="w-full max-w-sm !mb-0 shadow-xl">
         <div className="flex items-center justify-center mb-5">
-          <span className="text-xs px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-700 font-medium">DSH Admin</span>
+          <span className="text-xs px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-700 font-medium">DSH 管理后台</span>
         </div>
         <h1 className="text-xl font-semibold mb-1">{t('loginTitle')}</h1>
         <p className="text-xs text-slate-500 mb-6">{t('loginSubtitle')}</p>

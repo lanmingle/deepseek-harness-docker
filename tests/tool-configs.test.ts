@@ -88,6 +88,56 @@ describe('tool-configs custom CRUD', () => {
   });
 
   /** it 字段配置 */
+  it('支持 /data/tool-profiles.json 扩展新工具档案并自动匹配候选路径', () => {
+    // 局部变量 oldHome 用于当前步骤处理
+    const oldHome = process.env.HOME;
+    process.env.HOME = tmp;
+    // 尝试执行下方操作，异常时交由捕获块处理
+    try {
+      fs.writeFileSync(path.join(tmp, 'tool-profiles.json'), JSON.stringify({ profiles: [{ key: 'conda', group: 'Python', name: 'Conda 配置', paths: ['~/.conda/condarc', '~/.condarc'], syntax: 'yaml', hint: 'Conda 用户配置' }] }), 'utf8');
+      fs.writeFileSync(path.join(tmp, '.condarc'), 'channels: []\n', 'utf8');
+      // 局部变量 resolved 用于当前步骤处理
+      const resolved = resolveProfileKey('conda');
+      /** expect 字段配置 */
+      expect(resolved.def.path).toBe(path.join(tmp, '.condarc'));
+      /** expect 字段配置 */
+      expect(resolved.def.candidates).toEqual([path.join(tmp, '.conda', 'condarc'), path.join(tmp, '.condarc')]);
+    // 无论是否发生异常都执行收尾清理逻辑
+    } finally {
+      // 条件满足时执行对应分支处理
+      // 控制分支处理说明
+      /** if  字段配置 */
+      if (oldHome === undefined) {
+        delete process.env.HOME;
+      }
+      else {
+        process.env.HOME = oldHome;
+      }
+    }
+  });
+
+  /** it 字段配置 */
+  it('自定义配置支持多候选路径并自动选择已存在文件', () => {
+    // 局部变量 realFile 用于当前步骤处理
+    const realFile = path.join(tmp, 'custom-real.conf');
+    fs.writeFileSync(realFile, 'key=value\n', 'utf8');
+    // 局部变量 meta 用于当前步骤处理
+    const meta = createCustomProfile({ name: '多路径配置', path: path.join(tmp, 'missing.conf'), paths: [path.join(tmp, 'missing.conf'), realFile], note: '' });
+    // 局部变量 resolved 用于当前步骤处理
+    const resolved = resolveProfileKey(`custom:${meta.id}`);
+    /** expect 字段配置 */
+    expect(resolved.def.path).toBe(realFile);
+    /** expect 字段配置 */
+    expect(resolved.def.candidates).toEqual([path.join(tmp, 'missing.conf'), realFile]);
+    // 局部变量 listed 用于当前步骤处理
+    const listed = listCustomProfiles();
+    /** expect 字段配置 */
+    expect(listed[0].path).toBe(realFile);
+    /** expect 字段配置 */
+    expect(listed[0].candidates).toEqual([path.join(tmp, 'missing.conf'), realFile]);
+  });
+
+  /** it 字段配置 */
   it('保存软链配置文件时写入真实目标并保留软链', () => {
     // 目标真实文件与指向它的软链路径
     const realFile = path.join(tmp, 'real-gitconfig');

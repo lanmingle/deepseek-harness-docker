@@ -63,13 +63,13 @@ export function GeneralSettingsPage() {
    */
   const handleTestRegistry = async (): Promise<void> => {
     /** setTestMsg 字段配置 */
-    setTestMsg('测试中...');
+    setTestMsg('测试中…');
     // 尝试执行下方操作，异常时交由捕获块处理
     try {
       // 调用返回的结果对象，供后续处理使用
       const r = await request<{ ok: boolean; status?: number; latencyMs: number; error?: string }>('/settings/registry/test', { method: 'POST', body: { registry: registry || effective } });
       /** setTestMsg 字段配置 */
-      setTestMsg(r.ok ? `连接成功！HTTP ${r.status}，延迟 ${r.latencyMs} ms` : `连接失败：${r.error || ''} (${r.latencyMs}ms)`);
+      setTestMsg(r.ok ? `连接成功：HTTP ${r.status}，延迟 ${r.latencyMs} ms` : `连接失败：${r.error || ''}（${r.latencyMs} ms）`);
     // 捕获上方操作抛出的异常并执行恢复或错误处理
     } catch (e: unknown) {
       /** setTestMsg 字段配置 */
@@ -103,18 +103,18 @@ export function GeneralSettingsPage() {
   return (
     <>
       <Card title="npm 源设置">
-        <p className="text-xs text-slate-500 mb-3">当前生效源：<code>{effective}</code>（修改后同时作用于程序安装与插件安装）</p>
+        <p className="text-xs text-slate-500 mb-3">当前生效源：<code>{effective}</code>（修改后同时作用于 DSH 程序安装与插件安装）</p>
         <div className="flex flex-wrap items-center gap-2">
-          <Input className="!w-80" value={registry} onChange={(e) => setRegistry(e.target.value)} placeholder="例如 https://registry.npmmirror.com（留空为默认源）" />
-          <Button variant="primary" onClick={() => handleSaveRegistry(registry.trim())}>保存源</Button>
+          <Input className="!w-80" value={registry} onChange={(e) => setRegistry(e.target.value)} placeholder="例如 https://registry.npmmirror.com（留空使用默认源）" />
+          <Button variant="primary" onClick={() => handleSaveRegistry(registry.trim())}>保存设置</Button>
           <Button onClick={() => handleSaveRegistry('')}>恢复默认</Button>
           <Button onClick={handleTestRegistry}>测试连通性</Button>
         </div>
         {testMsg && <p className="text-xs text-slate-600 mt-2">{testMsg}</p>}
       </Card>
 
-      <Card title="公开路径前缀（免管理台登录直接透传给 DSH）">
-        <p className="text-xs text-slate-500 mb-3">默认所有非 /__admin 路径都需要登录 Cookie。若手机 App 直连（如 /api/mobile/）或 webhook 回调需要匿名直达插件，可添加前缀放行（插件自身鉴权仍生效）。</p>
+      <Card title="公开路径前缀">
+        <p className="text-xs text-slate-500 mb-3">默认所有非 /__admin 路径均需登录后访问。若移动端应用（如 /api/mobile/）或 Webhook 回调需匿名访问插件，可在此添加路径前缀；插件自身鉴权仍然生效。</p>
         <div className="flex flex-wrap items-center gap-2 mb-3">
           <Input className="!w-80" value={prefixInput} onChange={(e) => setPrefixInput(e.target.value)} placeholder="例如 /api/mobile/" />
           <Button variant="primary" onClick={() => prefixInput.trim() && void handleSavePrefixes([...prefixes, prefixInput.trim()])}>添加前缀</Button>
@@ -126,7 +126,7 @@ export function GeneralSettingsPage() {
               <Button size="sm" variant="danger" onClick={() => handleSavePrefixes(prefixes.filter((x) => x !== p))}>删除</Button>
             </div>
           ))}
-          {!prefixes.length && <p className="text-xs text-slate-400">当前为空：全部非管理路由均需登录后访问。</p>}
+          {!prefixes.length && <p className="text-xs text-slate-400">当前未配置公开路径前缀。</p>}
         </div>
       </Card>
     </>

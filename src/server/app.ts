@@ -845,13 +845,39 @@ export const createAdminApp = () => {
   app.post('/__admin/api/tool-configs/custom', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
     const b = await readBody(c);
-    return c.json({ ok: true, item: createCustomProfile({ name: String(b.name || ''), path: String(b.path || ''), note: String(b.note || '') }) });
+    return c.json({ ok: true, item: createCustomProfile({ name: String(b.name || ''), path: String(b.path || ''), paths: Array.isArray(b.paths) ? b.paths.map(String) : undefined, note: String(b.note || '') }) });
   });
   app.patch('/__admin/api/tool-configs/custom/:id', async (c) => {
     // 接口请求体解析出的 JSON 数据对象，供后续处理使用
     const b = await readBody(c);
+    // 局部变量 patch 用于当前步骤处理
+    const patch: { name?: string; path?: string; note?: string; paths?: string[] } = {};
+    // 条件满足时执行对应分支处理
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (typeof b.name === 'string') {
+      patch.name = b.name;
+    }
+    // 条件满足时执行对应分支处理
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (typeof b.path === 'string') {
+      patch.path = b.path;
+    }
+    // 条件满足时执行对应分支处理
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (typeof b.note === 'string') {
+      patch.note = b.note;
+    }
+    // 条件满足时执行对应分支处理
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (Array.isArray(b.paths)) {
+      patch.paths = b.paths.map(String);
+    }
     /** updateCustomProfile 字段配置 */
-    updateCustomProfile(c.req.param('id'), b as { name?: string; path?: string; note?: string });
+    updateCustomProfile(c.req.param('id'), patch);
     return c.json({ ok: true });
   });
   app.delete('/__admin/api/tool-configs/custom/:id', (c) => {

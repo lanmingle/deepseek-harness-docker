@@ -138,13 +138,13 @@ export function FileEditorPanel(props: FileEditorPanelProps) {
           <span className="text-[11px] text-slate-400">{lineCount} 行 · {content.length} 字符</span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <Button size="sm" variant="primary" disabled={saving || !isDirty} onClick={() => { void handleSave(); }}>{saving ? '保存中' : '保存'}</Button>
-          <Button size="sm" onClick={() => onOpenModal(filePath)}>放大编辑</Button>
+          <Button size="sm" variant="primary" disabled={saving || !isDirty} onClick={() => { void handleSave(); }}>{saving ? '保存中…' : '保存'}</Button>
+          <Button size="sm" onClick={() => onOpenModal(filePath)}>弹窗编辑</Button>
           <a className="px-2 py-1 text-xs rounded-lg border border-slate-300 bg-white hover:bg-slate-50" href={`/__admin/api/files/download?path=${encodeURIComponent(filePath)}`}>下载</a>
           <Button size="sm" variant="ghost" onClick={() => { void onClose(filePath); }}>关闭</Button>
         </div>
       </div>
-      {loading && <div className="p-6 text-center text-xs text-slate-400">正在读取文件内容...</div>}
+      {loading && <div className="p-6 text-center text-xs text-slate-400">正在读取文件内容…</div>}
       {!loading && loadError && <div className="p-4 text-xs text-red-600">{loadError}</div>}
       {!loading && !loadError && (
         <Textarea

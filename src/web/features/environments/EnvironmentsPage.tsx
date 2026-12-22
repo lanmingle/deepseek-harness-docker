@@ -196,15 +196,16 @@ export function EnvironmentsPage() {
   return (
     <>
       <Card
-        title="环境管理（每套环境 = 独立数据 + 插件组合 + 绑定的 DSH 版本）"
+        title="环境管理"
         actions={<>
-          <Button variant="primary" size="sm" onClick={() => setDialog({ type: 'create' })}>+ 新建环境</Button>
+          <Button variant="primary" size="sm" onClick={() => setDialog({ type: 'create' })}>新建环境</Button>
           <Button variant="danger" size="sm" onClick={handleBatchDelete}>批量删除</Button>
         </>}
       >
-        <div className="mb-3 p-3 rounded-lg bg-blue-50 text-blue-800 text-xs">严格单实例运行：同一时间只运行当前激活的一套环境。切换环境会先彻底停止旧 DSH 进程组再启动新环境，不会同时运行多个版本。</div>
+        <p className="text-xs text-slate-500 mb-3">每个运行环境拥有独立数据目录、插件组合与 DSH 版本绑定；同一时间仅运行当前激活环境。</p>
+        <div className="mb-3 p-3 rounded-lg bg-blue-50 text-blue-800 text-xs">单实例模式：切换环境时先停止当前 DSH 进程组，再启动目标环境，确保同一时间仅运行一个 DSH 实例。</div>
         <div className="flex flex-wrap items-center gap-2 mb-3">
-          <Input className="!w-56" value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索环境名 / 版本 / 备注..." />
+          <Input className="!w-56" value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索名称、版本或备注" />
           <Select value={filter} onChange={(e) => setFilter(e.target.value)}>
             <option value="all">全部状态</option><option value="running">运行中</option><option value="stopped">未运行</option>
           </Select>
@@ -213,7 +214,7 @@ export function EnvironmentsPage() {
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead><tr className="text-left text-xs text-slate-500 bg-slate-50 border-b border-line">
-              <th className="py-2 px-2"></th><th className="px-2">环境名称</th><th className="px-2">绑定版本</th><th className="px-2">状态</th><th className="px-2">数据大小</th><th className="px-2">工作目录</th><th className="px-2">操作</th>
+              <th className="py-2 px-2"></th><th className="px-2">环境名称</th><th className="px-2">绑定版本</th><th className="px-2">状态</th><th className="px-2">数据占用</th><th className="px-2">工作目录</th><th className="px-2">操作</th>
             </tr></thead>
             <tbody>
               {filtered.map((e) => {
@@ -231,7 +232,7 @@ export function EnvironmentsPage() {
                     <td className="px-2">
                       <div className="flex flex-wrap gap-1.5 py-1">
                         <Button size="sm" variant="primary" disabled={e.running} onClick={() => handleSwitch(e)}>切换</Button>
-                        <Button size="sm" onClick={() => setDialog({ type: 'change', env: e })}>升级/降级</Button>
+                        <Button size="sm" onClick={() => setDialog({ type: 'change', env: e })}>变更版本</Button>
                         <Button size="sm" onClick={() => setDialog({ type: 'clone', env: e })}>克隆</Button>
                         <Button size="sm" onClick={() => setDialog({ type: 'edit', env: e })}>编辑</Button>
                         <Button size="sm" disabled={e.running} onClick={() => setDialog({ type: 'reset', env: e })}>重置</Button>

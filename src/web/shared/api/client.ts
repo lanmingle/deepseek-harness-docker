@@ -75,7 +75,7 @@ export const request = async <T = Record<string, unknown>>(path: string, options
   // 控制分支处理说明
   /** if  字段配置 */
   if (!res.ok) {
-    throw new ApiError(String(data.error || `请求失败 (${res.status})`), res.status, data);
+    throw new ApiError(String(data.error || `请求失败（HTTP ${res.status}）`), res.status, data);
   }
   return data as T;
 };

@@ -148,7 +148,7 @@ export function FilesPage() {
    */
   const handleOpenForm = (kind: 'mkdir' | 'touch' | 'rename', target?: FileEntry): void => {
     // 当前语句或控制分支的作用说明
-    const titleMap = { mkdir: '新建文件夹', touch: '新建文本文件', rename: '重命名 / 移动路径' };
+    const titleMap = { mkdir: '新建目录', touch: '新建文件', rename: '重命名或移动' };
     /** setFormModal 字段配置 */
     setFormModal({ kind, target, title: titleMap[kind] });
     /** setFormValue 字段配置 */
@@ -285,10 +285,10 @@ export function FilesPage() {
   /** return  字段配置 */
   return (
     <div className="flex flex-col lg:flex-row gap-4 items-start">
-      <Card className="w-full lg:w-72 shrink-0 lg:!mb-0" title="目录导航" actions={<span className="text-[11px] text-slate-400">点击箭头展开</span>}>
+      <Card className="w-full lg:w-72 shrink-0 lg:!mb-0" title="目录导航" actions={<span className="text-[11px] text-slate-400">点击箭头展开子目录</span>}>
         <div className="flex flex-wrap gap-1.5 mb-3">
-          <Button size="sm" onClick={() => void loadDir('/work')}>/work 工作区</Button>
-          <Button size="sm" onClick={() => void loadDir('/data')}>/data 数据</Button>
+          <Button size="sm" onClick={() => void loadDir('/work')}>工作区 /work</Button>
+          <Button size="sm" onClick={() => void loadDir('/data')}>数据目录 /data</Button>
         </div>
         <DirectoryTree currentPath={dirPath} onSelect={(p) => void loadDir(p)} refreshKey={treeRefresh} />
       </Card>
@@ -303,14 +303,14 @@ export function FilesPage() {
           <div className="flex flex-wrap items-center gap-2 mb-3">
             <Input className="flex-1 min-w-[200px] !w-auto font-mono text-xs" value={inputPath} onChange={(e) => setInputPath(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') {
               void loadDir(inputPath);
-            } }} placeholder="输入绝对路径回车跳转" />
+            } }} placeholder="输入绝对路径后按回车跳转" />
             <Button size="sm" variant="primary" onClick={() => void loadDir(inputPath)}>跳转</Button>
             <Button size="sm" onClick={() => data && void loadDir(data.parent)}>上级</Button>
             <Button size="sm" onClick={() => void loadDir(dirPath || '/work')}>刷新</Button>
-            <Button size="sm" onClick={() => handleOpenTerminal(dirPath || '/work')}>在此打开终端</Button>
+            <Button size="sm" onClick={() => handleOpenTerminal(dirPath || '/work')}>打开终端</Button>
           </div>
           <div className="flex flex-wrap items-center gap-1 text-xs text-slate-600 mb-3 px-2.5 py-2 bg-slate-50 rounded-lg font-mono">
-            <button type="button" className="text-blue-600 hover:underline cursor-pointer" onClick={() => void loadDir('/')}>根 /</button>
+            <button type="button" className="text-blue-600 hover:underline cursor-pointer" onClick={() => void loadDir('/')}>根目录</button>
             {crumbs.map((c, idx) => {
               // 当前语句或控制分支的作用说明
               const target = '/' + crumbs.slice(0, idx + 1).join('/');
@@ -360,15 +360,15 @@ export function FilesPage() {
                     </td>
                   </tr>
                 ))}
-                {data && !data.entries.length && <tr><td colSpan={5} className="py-8 text-center text-xs text-slate-400">当前目录为空</td></tr>}
+                {data && !data.entries.length && <tr><td colSpan={5} className="py-8 text-center text-xs text-slate-400">当前目录暂无文件</td></tr>}
               </tbody>
             </table>
           </div>
-          <p className="text-[11px] text-slate-400 mt-2">提示：点击目录进入下级；点击文件「编辑」会在下方内嵌编辑器中打开，可同时打开多个文件标签切换编辑，支持 Ctrl+S 快捷保存。</p>
+          <p className="text-[11px] text-slate-400 mt-2">说明：点击目录名称进入下级目录；点击文件名称或「编辑」在下方编辑器中打开，支持多标签切换与 Ctrl+S 保存。</p>
         </Card>
 
         {openTabs.length > 0 && (
-          <Card className="!mb-0" title="在线编辑器" actions={<span className="text-xs text-slate-400">多标签编辑 · 切换标签自动保留未保存内容</span>}>
+          <Card className="!mb-0" title="在线编辑器" actions={<span className="text-xs text-slate-400">多标签编辑，切换标签保留未保存内容</span>}>
             <div className="flex flex-wrap items-center gap-1 bg-slate-100 rounded-lg p-1">
               {openTabs.map((p) => (
                 <div key={p} className={`flex items-center rounded-md text-xs cursor-pointer ${activeTab === p ? 'bg-white shadow text-blue-700 font-medium' : 'text-slate-600 hover:bg-white/70'}`}>
@@ -399,7 +399,7 @@ export function FilesPage() {
 
       <Modal open={Boolean(formModal)} title={formModal?.title || ''} onClose={() => setFormModal(null)}
         footer={<ModalFooter onCancel={() => setFormModal(null)} onConfirm={() => void handleSubmitForm()} confirmText="确认" />}>
-        <label className="block text-xs mb-1">{formModal?.kind === 'rename' ? '新名称（或输入绝对路径用于移动）' : '名称'}</label>
+        <label className="block text-xs mb-1">{formModal?.kind === 'rename' ? '新名称（输入绝对路径可移动位置）' : '名称'}</label>
         <Input autoFocus value={formValue} onChange={(e) => setFormValue(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') {
           void handleSubmitForm();
         } }} />

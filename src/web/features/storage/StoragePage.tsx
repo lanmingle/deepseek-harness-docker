@@ -52,7 +52,7 @@ export function StoragePage() {
   // 控制分支处理说明
   /** if  字段配置 */
   if (!ov) {
-    return <Card>加载中...</Card>;
+    return <Card>加载中…</Card>;
   }
 
   // 局部变量 pct 用于当前步骤处理
@@ -82,7 +82,7 @@ export function StoragePage() {
     try {
       await request(`/backups/${encodeURIComponent(restoreTarget.dirName)}/restore`, { method: 'POST', body: { name: newEnvName } });
       /** showToast 字段配置 */
-      showToast('已从备份恢复为新环境（可在环境管理中切换）', 'success');
+      showToast('已从备份恢复为新环境，可在「环境管理」中切换', 'success');
       /** setRestoreTarget 字段配置 */
       setRestoreTarget(null);
       await load();
@@ -120,13 +120,13 @@ export function StoragePage() {
   /** return  字段配置 */
   return (
     <>
-      <Card title="存储占用总览（磁盘与数据分布）" actions={<Button size="sm" onClick={() => void load()}>刷新</Button>}>
-        {ov.disk.freeRatio < 0.1 && <div className="mb-3 p-2.5 rounded-lg bg-red-50 text-red-700 text-xs">磁盘剩余空间不足 10%，请到「设置 → 数据清理」执行清理。</div>}
+      <Card title="存储管理" actions={<Button size="sm" onClick={() => void load()}>刷新</Button>}>
+        {ov.disk.freeRatio < 0.1 && <div className="mb-3 p-2.5 rounded-lg bg-red-50 text-red-700 text-xs">磁盘剩余空间低于 10%，请前往「系统设置 → 数据清理」释放空间。</div>}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-4">
           <div className="p-3 rounded-lg border border-line"><div className="text-xs text-slate-500">数据卷总容量</div><div className="text-lg font-semibold">{formatBytes(ov.disk.total)}</div></div>
-          <div className="p-3 rounded-lg border border-line"><div className="text-xs text-slate-500">已使用 ({pct}%)</div><div className="text-lg font-semibold">{formatBytes(ov.disk.used)}</div></div>
+          <div className="p-3 rounded-lg border border-line"><div className="text-xs text-slate-500">已使用（{pct}%）</div><div className="text-lg font-semibold">{formatBytes(ov.disk.used)}</div></div>
           <div className="p-3 rounded-lg border border-line"><div className="text-xs text-slate-500">剩余可用</div><div className="text-lg font-semibold">{formatBytes(ov.disk.avail)}</div></div>
-          <div className="p-3 rounded-lg border border-line"><div className="text-xs text-slate-500">备份总数 / 占用</div><div className="text-lg font-semibold">{ov.backups.count} / {formatBytes(ov.backups.size)}</div></div>
+          <div className="p-3 rounded-lg border border-line"><div className="text-xs text-slate-500">备份数量与占用</div><div className="text-lg font-semibold">{ov.backups.count} / {formatBytes(ov.backups.size)}</div></div>
         </div>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="overflow-x-auto">
@@ -137,7 +137,7 @@ export function StoragePage() {
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead><tr className="text-left text-xs text-slate-500 border-b border-line"><th className="py-2">程序 / 缓存目录</th><th>大小</th></tr></thead>
+              <thead><tr className="text-left text-xs text-slate-500 border-b border-line"><th className="py-2">程序与缓存目录</th><th>大小</th></tr></thead>
               <tbody>
                 {ov.programs.map((p) => <tr key={p.dirName} className="border-b border-slate-100"><td className="py-2 font-mono text-xs">/usr/local/opt/dsh/{p.dirName}</td><td>{formatBytes(p.size)}</td></tr>)}
                 <tr className="border-b border-slate-100"><td className="py-2 font-mono text-xs">{ov.pnpmStore.path}</td><td>{formatBytes(ov.pnpmStore.size)}</td></tr>
@@ -148,7 +148,8 @@ export function StoragePage() {
         </div>
       </Card>
 
-      <Card title="备份库（删除与重置操作自动产生的环境备份）">
+      <Card title="备份管理">
+        <p className="text-xs text-slate-500 mb-3">删除或重置环境时自动生成备份，可恢复为新的运行环境。</p>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead><tr className="text-left text-xs text-slate-500 bg-slate-50 border-b border-line"><th className="py-2 px-2">原环境名</th><th>版本</th><th>时间</th><th>原因</th><th>大小</th><th>操作</th></tr></thead>
@@ -165,11 +166,11 @@ export function StoragePage() {
         </div>
       </Card>
 
-      <Modal open={Boolean(restoreTarget)} title="从备份恢复为新环境" onClose={() => setRestoreTarget(null)}
+      <Modal open={Boolean(restoreTarget)} title="从备份恢复环境" onClose={() => setRestoreTarget(null)}
         footer={<ModalFooter onCancel={() => setRestoreTarget(null)} onConfirm={handleRestore} confirmText="恢复" />}>
         <label className="block text-xs font-medium mb-1">新环境名称</label>
         <Input value={newEnvName} onChange={(e) => setNewEnvName(e.target.value)} />
-        <p className="text-xs text-slate-500 mt-2">恢复不会覆盖任何现有环境，生成的新环境默认为未运行状态，可在「环境管理」中手动切换。</p>
+        <p className="text-xs text-slate-500 mt-2">恢复操作不会覆盖现有环境，新环境默认为未运行状态，可在「环境管理」中切换。</p>
       </Modal>
     </>
   );

@@ -62,7 +62,7 @@ export function PluginExemptDialog(props: PluginExemptDialogProps) {
     // 条件满足时执行对应分支处理
     // 控制分支处理说明
     /** if  字段配置 */
-    if (!risk) { showToast('请先勾选确认风险声明', 'error'); return; }
+    if (!risk) { showToast('请先勾选风险确认项', 'error'); return; }
     // 尝试执行下方操作，异常时交由捕获块处理
     try {
       await request('/plugins/exemptions', { method: 'POST', body: { envId, key: keyInput.trim(), dshVersions: [verInput.trim()], grant: true } });
@@ -105,7 +105,7 @@ export function PluginExemptDialog(props: PluginExemptDialogProps) {
       </div>
       <div className="flex flex-wrap gap-3 mb-3">
         <div className="flex-1 min-w-52"><label className="block text-xs mb-1">豁免键（包名@精确版本）</label><Input value={keyInput} onChange={(e) => setKeyInput(e.target.value)} /></div>
-        <div><label className="block text-xs mb-1">允许的 DSH 精确版本</label><Input className="!w-40" value={verInput} onChange={(e) => setVerInput(e.target.value)} /></div>
+        <div><label className="block text-xs mb-1">适用的 DSH 精确版本</label><Input className="!w-40" value={verInput} onChange={(e) => setVerInput(e.target.value)} /></div>
       </div>
       <label className="flex items-center gap-2 text-xs text-amber-700"><input type="checkbox" checked={risk} onChange={(e) => setRisk(e.target.checked)} />我已了解不兼容插件可能导致功能异常或崩溃，确认授权此精确组合</label>
     </Modal>

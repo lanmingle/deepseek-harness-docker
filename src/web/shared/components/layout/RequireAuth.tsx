@@ -47,7 +47,7 @@ export function RequireAuth(props: RequireAuthProps) {
   if (state === 'checking') {
     /** return  字段配置 */
     return (
-      <div className="min-h-screen flex items-center justify-center text-slate-500 text-sm bg-page">正在检查登录状态...</div>
+      <div className="min-h-screen flex items-center justify-center text-slate-500 text-sm bg-page">正在检查登录状态…</div>
     );
   }
 

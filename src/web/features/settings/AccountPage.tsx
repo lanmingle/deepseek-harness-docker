@@ -55,12 +55,13 @@ export function AccountPage() {
   return (
     <Card title="修改管理密码">
       {envManaged ? (
-        <div className="p-3 rounded-lg bg-blue-50 text-blue-800 text-sm">当前密码由环境变量 ADMIN_PASSWORD 托管，页面修改已禁用。如需更换请修改容器环境变量后重建/重启容器。</div>
+        <p className="text-xs text-slate-500">当前密码由环境变量 ADMIN_PASSWORD 托管，页面修改功能已禁用；如需更换，请修改容器环境变量后重建容器。</p>
       ) : (
         <div className="max-w-md space-y-3">
+          <p className="text-xs text-slate-500">修改后当前登录会话将失效，需要重新登录。</p>
           <div><label className="block text-xs font-medium mb-1">当前密码</label><Input type="password" value={oldPassword} onChange={(e) => setOldPassword(e.target.value)} /></div>
           <div><label className="block text-xs font-medium mb-1">新密码</label><Input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} /></div>
-          <Button variant="primary" onClick={handleChange}>修改密码（修改后需重新登录）</Button>
+          <Button variant="primary" onClick={handleChange}>修改密码</Button>
         </div>
       )}
     </Card>

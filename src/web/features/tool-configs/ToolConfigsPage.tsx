@@ -82,7 +82,8 @@ function ProfileBackupsModal(props: ProfileBackupsModalProps) {
 
   /** return  字段配置 */
   return (
-    <Modal open={open} title="历史备份列表（每次保存自动保留最近 10 份）" onClose={onClose} maxWidth={700} footer={<ModalFooter onCancel={onClose} onConfirm={onClose} confirmText="完成" />}>
+    <Modal open={open} title="历史备份" onClose={onClose} maxWidth={700} footer={<ModalFooter onCancel={onClose} onConfirm={onClose} confirmText="关闭" />}>
+      <p className="text-xs text-slate-500 mb-3">每次保存配置前自动保留最近 10 份历史备份。</p>
       <div className="space-y-2">
         {items.map((b) => (
           <div key={b.fileName} className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg border border-line text-xs">
@@ -90,7 +91,7 @@ function ProfileBackupsModal(props: ProfileBackupsModalProps) {
             <div className="flex gap-1.5">
               <Button size="sm" variant="primary" onClick={async () => {
                 // 局部变量 ok 用于当前步骤处理
-                const ok = await confirmAction({ title: '恢复备份', message: `用备份 ${b.fileName} 覆盖当前配置？当前内容会先再备份一次。` });
+                const ok = await confirmAction({ title: '恢复备份', message: `使用备份 ${b.fileName} 覆盖当前配置？当前内容会先自动备份一次。` });
                 // 条件满足时执行对应分支处理
                 // 控制分支处理说明
                 /** if  字段配置 */
@@ -99,7 +100,7 @@ function ProfileBackupsModal(props: ProfileBackupsModalProps) {
                 }
                 await request(`/tool-configs/restore/${encodeURIComponent(profileKey)}`, { method: 'POST', body: { fileName: b.fileName } });
                 /** showToast 字段配置 */
-                showToast('已恢复该历史备份', 'success');
+                showToast('已恢复所选备份', 'success');
                 /** onClose 字段配置 */
                 onClose();
                 await onRestored();
@@ -111,7 +112,7 @@ function ProfileBackupsModal(props: ProfileBackupsModalProps) {
             </div>
           </div>
         ))}
-        {!items.length && <p className="text-xs text-slate-400">暂无历史备份（首次保存后自动产生）。</p>}
+        {!items.length && <p className="text-xs text-slate-400">暂无历史备份，首次保存后将自动生成。</p>}
       </div>
     </Modal>
   );
@@ -170,8 +171,8 @@ function SshKeyManagerPanel(props: SshKeyManagerPanelProps) {
   /** return  字段配置 */
   return (
     <>
-      <Card title="SSH 密钥对生成与公钥列表（/root/.ssh）" actions={<>
-        <Button size="sm" onClick={() => props.onOpenSshConfig('ssh-config')}>编辑 SSH config</Button>
+      <Card title="SSH 密钥与公钥" actions={<>
+        <Button size="sm" onClick={() => props.onOpenSshConfig('ssh-config')}>编辑 SSH 配置</Button>
         <Button size="sm" variant="primary" onClick={async () => {
           // 尝试执行下方操作，异常时交由捕获块处理
           try {
@@ -182,8 +183,9 @@ function SshKeyManagerPanel(props: SshKeyManagerPanelProps) {
             await load();
           // 捕获上方操作抛出的异常并执行恢复或错误处理
           } catch (e: unknown) { showToast(e instanceof Error ? e.message : String(e), 'error'); }
-        }}>生成新 ED25519 密钥对</Button>
+        }}>生成 ED25519 密钥对</Button>
       </>}>
+        <p className="text-xs text-slate-500 mb-3">密钥存放于 <code>/root/.ssh</code>，生成后可复制公钥或直接加入 authorized_keys。</p>
         <div className="space-y-3">
           {(detail?.sshPublicKeys || []).map((k) => (
             <div key={k.file} className="p-3 rounded-lg border border-line text-xs space-y-1.5">
@@ -202,12 +204,12 @@ function SshKeyManagerPanel(props: SshKeyManagerPanelProps) {
               <div className="font-mono bg-slate-50 p-2 rounded break-all select-all">{k.publicKey}</div>
             </div>
           ))}
-          {!(detail?.sshPublicKeys || []).length && <p className="text-xs text-slate-500">尚未生成 SSH 密钥，点击右上角「生成新 ED25519 密钥对」创建。</p>}
+          {!(detail?.sshPublicKeys || []).length && <p className="text-xs text-slate-500">尚未生成 SSH 密钥，点击「生成 ED25519 密钥对」创建。</p>}
         </div>
       </Card>
 
-      <Card title="authorized_keys 授权公钥行管理（允许登录本容器的公钥）">
-        <p className="text-xs text-slate-500 mb-3">可直接在下方的文本框中编辑或点选添加，也可使用「工具配置 → ssh-authorized」全文编辑。</p>
+      <Card title="authorized_keys 授权公钥">
+        <p className="text-xs text-slate-500 mb-3">可直接在此添加或删除授权公钥，也可在「常用工具配置 → ssh-authorized」中编辑完整内容。</p>
         <div className="space-y-2 mb-3">
           {(detail?.authorizedLines || []).map((line, idx) => (
             <div key={`${idx}-${line.slice(0, 24)}`} className="flex items-center gap-2 text-xs">
@@ -215,13 +217,13 @@ function SshKeyManagerPanel(props: SshKeyManagerPanelProps) {
               <Button size="sm" variant="danger" onClick={async () => {
                 await request('/tool-configs/ssh/authorized-keys', { method: 'POST', body: { action: 'remove', index: idx } });
                 await load();
-              }}>删除此行</Button>
+              }}>删除</Button>
             </div>
           ))}
-          {!(detail?.authorizedLines || []).length && <p className="text-xs text-slate-400">当前 authorized_keys 为空。</p>}
+          {!(detail?.authorizedLines || []).length && <p className="text-xs text-slate-400">暂无授权公钥。</p>}
         </div>
         <div className="flex gap-2">
-          <Input placeholder="粘贴要追加的公钥行（ssh-ed25519 ... 或 ssh-rsa ...）" value={newPub} onChange={(e) => setNewPub(e.target.value)} />
+          <Input placeholder="粘贴公钥内容（ssh-ed25519 或 ssh-rsa）" value={newPub} onChange={(e) => setNewPub(e.target.value)} />
           <Button variant="primary" onClick={async () => {
             // 条件满足时执行对应分支处理
             // 控制分支处理说明
@@ -235,7 +237,7 @@ function SshKeyManagerPanel(props: SshKeyManagerPanelProps) {
               /** setNewPub 字段配置 */
               setNewPub('');
               /** showToast 字段配置 */
-              showToast('已追加授权公钥', 'success');
+              showToast('已添加授权公钥', 'success');
               await load();
             // 捕获上方操作抛出的异常并执行恢复或错误处理
             } catch (e: unknown) { showToast(e instanceof Error ? e.message : String(e), 'error'); }
@@ -317,9 +319,9 @@ export function ToolConfigsPage() {
     // 尝试执行下方操作，异常时交由捕获块处理
     try {
       // 调用返回的结果对象，供后续处理使用
-      const r = await request<{ backup: string }>(`/tool-configs/save/${encodeURIComponent(detail.key)}`, { method: 'PUT', body: { content } });
+      await request(`/tool-configs/save/${encodeURIComponent(detail.key)}`, { method: 'PUT', body: { content } });
       /** showToast 字段配置 */
-      showToast(r.backup ? `已保存配置（旧文件已自动备份）` : '已保存配置文件', 'success');
+      showToast('配置已保存', 'success');
       await loadLists();
       await loadDetail(detail.key);
     // 捕获上方操作抛出的异常并执行恢复或错误处理
@@ -333,16 +335,28 @@ export function ToolConfigsPage() {
    * @returns 处理结果
    */
   const handleSaveCustomMeta = async (): Promise<void> => {
+    // 局部变量 paths 用于当前步骤处理
+    const paths = customDialog.path.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    // 条件满足时执行对应分支处理
+    // 控制分支处理说明
+    /** if  字段配置 */
+    if (!paths.length) {
+      /** showToast 字段配置 */
+      showToast('请填写至少一个配置文件路径', 'error');
+      return;
+    }
     // 尝试执行下方操作，异常时交由捕获块处理
     try {
+      // 局部变量 payload 用于当前步骤处理
+      const payload = { name: customDialog.name, path: paths[0], paths, note: customDialog.note };
       // 条件满足时执行对应分支处理
       // 控制分支处理说明
       /** if  字段配置 */
       if (customDialog.id) {
-        await request(`/tool-configs/custom/${customDialog.id}`, { method: 'PATCH', body: { name: customDialog.name, path: customDialog.path, note: customDialog.note } });
+        await request(`/tool-configs/custom/${customDialog.id}`, { method: 'PATCH', body: payload });
       // 上方条件不满足时执行备选分支处理
       } else {
-        await request('/tool-configs/custom', { method: 'POST', body: { name: customDialog.name, path: customDialog.path, note: customDialog.note } });
+        await request('/tool-configs/custom', { method: 'POST', body: payload });
       }
       /** showToast 字段配置 */
       showToast('自定义配置项已保存', 'success');
@@ -360,32 +374,37 @@ export function ToolConfigsPage() {
   return (
     <div>
       <div className="flex flex-wrap gap-2 mb-4">
-        <Button variant={tab === 'builtin' ? 'primary' : 'secondary'} size="sm" onClick={() => setTab('builtin')}>常用工具配置（Maven / npm / Git / pip 等）</Button>
-        <Button variant={tab === 'ssh' ? 'primary' : 'secondary'} size="sm" onClick={() => setTab('ssh')}>SSH 密钥与授权公钥</Button>
-        <Button variant={tab === 'custom' ? 'primary' : 'secondary'} size="sm" onClick={() => setTab('custom')}>自定义配置文件 CRUD</Button>
+        <Button variant={tab === 'builtin' ? 'primary' : 'secondary'} size="sm" onClick={() => setTab('builtin')}>常用工具配置</Button>
+        <Button variant={tab === 'ssh' ? 'primary' : 'secondary'} size="sm" onClick={() => setTab('ssh')}>SSH 密钥管理</Button>
+        <Button variant={tab === 'custom' ? 'primary' : 'secondary'} size="sm" onClick={() => setTab('custom')}>自定义配置</Button>
       </div>
 
       {tab === 'ssh' ? <SshKeyManagerPanel onOpenSshConfig={(k) => { setTab('builtin'); void loadDetail(k); }} /> : null}
 
       {tab === 'custom' ? (
-        <Card title="自定义配置文件管理（登记任意绝对路径进行读取、修改、历史备份）" actions={<>
-          <Button size="sm" variant="primary" onClick={() => setCustomDialog({ open: true, name: '', path: '', note: '' })}>+ 登记配置文件</Button>
+        <Card title="自定义配置管理" actions={<>
+          <Button size="sm" variant="primary" onClick={() => setCustomDialog({ open: true, name: '', path: '', note: '' })}>登记配置</Button>
         </>}>
+          <p className="text-xs text-slate-500 mb-3">登记任意绝对路径的配置文件以进行内容编辑、保存前自动备份与历史恢复；一个档案可配置多个候选路径，优先使用首个已存在的文件。</p>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead><tr className="text-left text-xs text-slate-500 border-b border-line"><th className="py-2">名称</th><th>文件路径</th><th>状态</th><th>大小</th><th>备注</th><th>操作</th></tr></thead>
+              <thead><tr className="text-left text-xs text-slate-500 border-b border-line"><th className="py-2">名称</th><th>配置文件路径</th><th>状态</th><th>大小</th><th>备注</th><th>操作</th></tr></thead>
               <tbody>
                 {customList.map((c) => (
                   <tr key={c.key} className="border-b border-slate-100">
-                    <td className="py-2 font-medium">{c.name}</td><td className="font-mono text-xs">{c.path}</td>
+                    <td className="py-2 font-medium">{c.name}</td>
+                    <td className="font-mono text-xs">
+                      <div>{c.path}</div>
+                      {(c.candidates?.length || 0) > 1 && <div className="text-[11px] text-slate-400">共 {c.candidates?.length} 个候选路径</div>}
+                    </td>
                     <td>{c.exists ? <Badge tone="green">已存在</Badge> : <Badge tone="gray">未创建</Badge>}</td>
                     <td className="text-xs">{formatBytes(c.size)}</td><td className="text-xs text-slate-500">{c.note}</td>
                     <td><div className="flex flex-wrap gap-1.5 py-1">
-                      <Button size="sm" variant="primary" onClick={() => { setTab('builtin'); void loadDetail(c.key); }}>编辑内容</Button>
-                      <Button size="sm" onClick={() => setCustomDialog({ open: true, id: c.id, name: c.name, path: c.path, note: c.note || '' })}>编辑信息</Button>
+                      <Button size="sm" variant="primary" onClick={() => { setTab('builtin'); void loadDetail(c.key); }}>编辑</Button>
+                      <Button size="sm" onClick={() => setCustomDialog({ open: true, id: c.id, name: c.name, path: ((c.candidates && c.candidates.length ? c.candidates : [c.path])).join('\n'), note: c.note || '' })}>编辑登记</Button>
                       <Button size="sm" variant="danger" onClick={async () => {
                         // 局部变量 ok 用于当前步骤处理
-                        const ok = await confirmAction({ title: '删除自定义配置登记', message: `确认移除「${c.name}」的登记记录？磁盘文件默认保留不删除。`, danger: true });
+                        const ok = await confirmAction({ title: '删除自定义配置登记', message: `确认移除「${c.name}」的登记记录？磁盘文件默认保留。`, danger: true });
                         // 条件满足时执行对应分支处理
                         // 控制分支处理说明
                         /** if  字段配置 */
@@ -398,7 +417,7 @@ export function ToolConfigsPage() {
                     </div></td>
                   </tr>
                 ))}
-                {!customList.length && <tr><td colSpan={6} className="py-5 text-center text-xs text-slate-400">尚未登记自定义配置，可添加如 /work/.env、自定义 rc 文件等路径进行 CRUD 与自动备份</td></tr>}
+                {!customList.length && <tr><td colSpan={6} className="py-5 text-center text-xs text-slate-400">暂未登记自定义配置，可登记 /work/.env 或 ~/.condarc 等路径进行编辑与备份</td></tr>}
               </tbody>
             </table>
           </div>
@@ -407,57 +426,58 @@ export function ToolConfigsPage() {
 
       {tab === 'builtin' ? (
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
-          <Card title="选择配置文件" className="lg:col-span-1">
+          <Card title="配置档案" className="lg:col-span-1">
             <div className="space-y-1.5">
               {builtins.map((p) => (
                 <button key={p.key} type="button" onClick={() => loadDetail(p.key)} className={`w-full text-left px-3 py-2 rounded-lg text-xs cursor-pointer border ${selectedKey === p.key ? 'bg-blue-50 border-blue-300 text-blue-700' : 'bg-white border-transparent hover:bg-slate-50'}`}>
                   <div className="font-medium">{p.name}</div>
-                  <div className="text-[11px] text-slate-400 font-mono mt-0.5">{p.path}</div>
+                  <div className="text-[11px] text-slate-400 font-mono mt-0.5 break-all">{p.path}</div>
                 </button>
               ))}
-              {customList.length > 0 && <div className="pt-2 border-t border-line text-xs text-slate-500">已登记自定义配置：</div>}
+              {customList.length > 0 && <div className="pt-2 border-t border-line text-xs text-slate-500">已登记的自定义配置：</div>}
               {customList.map((c) => (
                 <button key={c.key} type="button" onClick={() => loadDetail(c.key)} className={`w-full text-left px-3 py-2 rounded-lg text-xs cursor-pointer border ${selectedKey === c.key ? 'bg-blue-50 border-blue-300 text-blue-700' : 'bg-white border-transparent hover:bg-slate-50'}`}>
-                  <div className="font-medium">{c.name}</div><div className="text-[11px] text-slate-400 font-mono mt-0.5">{c.path}</div>
+                  <div className="font-medium">{c.name}</div><div className="text-[11px] text-slate-400 font-mono mt-0.5 break-all">{c.path}</div>
                 </button>
               ))}
             </div>
+            <p className="text-[11px] text-slate-400 mt-3">支持通过 /data/tool-profiles.json 扩展新的工具档案，无需修改代码。</p>
           </Card>
 
-          <Card title={detail ? `编辑：${detail.name}` : '配置编辑器'} className="lg:col-span-3"
+          <Card title={detail ? `配置内容：${detail.name}` : '配置内容'} className="lg:col-span-3"
             actions={detail ? <>
               <Button size="sm" onClick={() => loadDetail(detail.key)}>重新读取</Button>
               <Button size="sm" onClick={() => setBackupsOpen(true)}>历史备份</Button>
-              <Button size="sm" variant="primary" onClick={handleSave}>保存配置（自动备份）</Button>
+              <Button size="sm" variant="primary" onClick={handleSave}>保存配置</Button>
             </> : undefined}>
             {detail ? (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs">
-                  <span className="font-mono text-slate-600">{detail.path}</span>
+                  <span className="font-mono text-slate-600 break-all">{detail.path}</span>
                   <span className="flex items-center gap-2">
-                    {detail.exists ? <Badge tone="green">已存在</Badge> : <Badge tone="yellow">未创建（保存时自动创建）</Badge>}
+                    {detail.exists ? <Badge tone="green">已存在</Badge> : <Badge tone="yellow">未创建（保存时自动生成）</Badge>}
                     <span className="text-slate-400">{detail.mtime ? `修改于 ${detail.mtime.slice(0, 19).replace('T', ' ')}` : ''}</span>
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 mb-3">{detail.hint}</p>
+                <p className="text-xs text-slate-500 mb-3">{detail.hint} 保存前将自动备份当前内容。</p>
                 <div className="flex flex-wrap gap-2 mb-2">
                   {detail.key === 'maven-settings' && <Button size="sm" onClick={() => setContent(MAVEN_ALIYUN_TEMPLATE)}>填入阿里云 Maven 镜像模板</Button>}
                   {detail.key.startsWith('npm-') && <Button size="sm" onClick={() => setContent((content.trim() ? content.trimEnd() + '\n' : '') + NPM_SAMPLE_TEMPLATE)}>追加 npmmirror 源配置</Button>}
                 </div>
                 <Textarea rows={20} value={content} onChange={(e) => setContent(e.target.value)} />
               </>
-            ) : <p className="text-xs text-slate-400">请选择一个配置文件开始编辑。</p>}
+            ) : <p className="text-xs text-slate-400">请从左侧选择配置档案开始编辑。</p>}
           </Card>
         </div>
       ) : null}
 
       <ProfileBackupsModal profileKey={detail?.key || ''} open={backupsOpen} onClose={() => setBackupsOpen(false)} onRestored={async () => { await loadDetail(selectedKey); }} />
 
-      <Modal open={customDialog.open} title={customDialog.id ? '编辑自定义配置信息' : '登记自定义配置文件'} onClose={() => setCustomDialog({ open: false, name: '', path: '', note: '' })}
+      <Modal open={customDialog.open} title={customDialog.id ? '编辑登记信息' : '登记自定义配置'} onClose={() => setCustomDialog({ open: false, name: '', path: '', note: '' })}
         footer={<ModalFooter onCancel={() => setCustomDialog({ open: false, name: '', path: '', note: '' })} onConfirm={handleSaveCustomMeta} confirmText="保存" />}>
         <div className="space-y-3">
-          <div><label className="block text-xs mb-1">名称</label><Input value={customDialog.name} onChange={(e) => setCustomDialog({ ...customDialog, name: e.target.value })} placeholder="例如 项目环境变量" /></div>
-          <div><label className="block text-xs mb-1">文件绝对路径</label><Input value={customDialog.path} onChange={(e) => setCustomDialog({ ...customDialog, path: e.target.value })} placeholder="例如 /work/.env 或 /root/.condarc" /></div>
+          <div><label className="block text-xs mb-1">名称</label><Input value={customDialog.name} onChange={(e) => setCustomDialog({ ...customDialog, name: e.target.value })} placeholder="例如：项目环境变量" /></div>
+          <div><label className="block text-xs mb-1">配置文件路径（每行一个候选路径，自动选用首个已存在的文件）</label><Textarea rows={3} value={customDialog.path} onChange={(e) => setCustomDialog({ ...customDialog, path: e.target.value })} placeholder="/work/.env&#10;/root/.condarc" /></div>
           <div><label className="block text-xs mb-1">备注</label><Input value={customDialog.note} onChange={(e) => setCustomDialog({ ...customDialog, note: e.target.value })} /></div>
         </div>
       </Modal>

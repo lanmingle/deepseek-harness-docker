@@ -141,7 +141,7 @@ export function VersionsPage() {
     // 条件满足时执行对应分支处理
     // 控制分支处理说明
     /** if  字段配置 */
-    if (!installSpec.trim()) { showToast('请输入要安装的版本号或 tag', 'error'); return; }
+    if (!installSpec.trim()) { showToast('请输入要安装的版本号或标签', 'error'); return; }
     // 尝试执行下方操作，异常时交由捕获块处理
     try {
       // 调用返回的结果对象，供后续处理使用
@@ -223,7 +223,7 @@ export function VersionsPage() {
    */
   const handlePruneUnused = async (): Promise<void> => {
     // 局部变量 ok 用于当前步骤处理
-    const ok = await confirmAction({ title: '清理未使用程序版本', message: '将删除所有「无任何环境引用」的非预装程序目录以释放磁盘（预装版本跳过）。是否继续？', danger: true });
+    const ok = await confirmAction({ title: '清理未引用程序版本', message: '将删除所有未被环境引用的非预装程序目录，预装版本保留。确认继续？', danger: true });
     // 条件满足时执行对应分支处理
     // 控制分支处理说明
     /** if  字段配置 */
@@ -240,32 +240,32 @@ export function VersionsPage() {
   /** return  字段配置 */
   return (
     <Card
-      title="DSH 版本管理（程序版本库 /usr/local/opt/dsh/<版本>）"
-      actions={<><Button size="sm" onClick={handleLoadRemote}>拉取远端版本</Button><Button size="sm" onClick={handlePruneUnused}>清理未使用版本</Button></>}
+      title="版本管理"
+      actions={<><Button size="sm" onClick={handleLoadRemote}>拉取远端版本</Button><Button size="sm" onClick={handlePruneUnused}>清理未引用版本</Button></>}
     >
-      <div className="mb-3 p-3 rounded-lg bg-blue-50 text-blue-800 text-xs">说明：此页只管理 DSH 程序文件本身（与运行环境解耦）。程序库可并存多个版本，但同一时间只运行一个 DSH 实例（见「环境管理」）。被任何环境引用的程序版本不可删除。</div>
+      <p className="text-xs text-slate-500 mb-3">管理 /usr/local/opt/dsh 下的 DSH 程序版本，与运行环境数据相互独立。程序库可并存多个版本，同一时间仅运行一个 DSH 实例；被环境引用的版本不可删除。</p>
       <div className="flex flex-wrap items-center gap-2 mb-4">
-        <Input className="!w-72" list="ver-datalist" value={installSpec} onChange={(e) => setInstallSpec(e.target.value)} placeholder={`输入版本或 tag（预装 ${preset}）`} />
+        <Input className="!w-72" list="ver-datalist" value={installSpec} onChange={(e) => setInstallSpec(e.target.value)} placeholder={`输入版本号或标签（预装 ${preset}）`} />
         <datalist id="ver-datalist">
           {items.map((p) => <option key={p.dirName} value={p.dirName} />)}
           {remote && Object.values(remote.distTags || {}).map((v) => <option key={v} value={v} />)}
           {remote && (remote.versions || []).slice(0, 40).map((v) => <option key={v.version} value={v.version} />)}
         </datalist>
-        <Button variant="primary" onClick={handleInstall}>在线安装程序版本</Button>
+        <Button variant="primary" onClick={handleInstall}>安装程序版本</Button>
         <span className="text-xs text-slate-400">|</span>
-        <Input className="!w-48" value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索版本号..." />
+        <Input className="!w-48" value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索版本号" />
         <Select value={onlyUnused ? 'unused' : 'all'} onChange={(e) => setOnlyUnused(e.target.value === 'unused')}>
           <option value="all">全部程序版本</option>
-          <option value="unused">仅未使用</option>
+          <option value="unused">仅未引用</option>
         </Select>
-        <Button size="sm" variant="danger" onClick={handleBatchDelete}>批量删除选中</Button>
+        <Button size="sm" variant="danger" onClick={handleBatchDelete}>批量删除</Button>
       </div>
-      {remote?.distTags && <div className="text-xs text-slate-500 mb-3">远端标签：{Object.entries(remote.distTags).map(([k, v]) => `${k}=${v}`).join('，')}{remote.fromCache ? '（来自缓存，点击「拉取远端版本」更新）' : ''}</div>}
+      {remote?.distTags && <div className="text-xs text-slate-500 mb-3">远端版本标签：{Object.entries(remote.distTags).map(([k, v]) => `${k}=${v}`).join('，')}{remote.fromCache ? '（缓存数据，点击「拉取远端版本」刷新）' : ''}</div>}
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead><tr className="text-left text-xs text-slate-500 bg-slate-50 border-b border-line">
             <th className="py-2 px-2"><input type="checkbox" onChange={(e) => setSelected(e.target.checked ? filtered.filter((p) => p.usedByCount === 0).map((p) => p.dirName) : [])} /></th>
-            <th className="px-2">目录版本</th><th className="px-2">包版本号</th><th className="px-2">类型</th><th className="px-2">占用大小</th><th className="px-2">被引用环境</th><th className="px-2">操作</th>
+            <th className="px-2">目录名称</th><th className="px-2">程序版本</th><th className="px-2">类型</th><th className="px-2">占用大小</th><th className="px-2">引用环境</th><th className="px-2">操作</th>
           </tr></thead>
           <tbody>
             {filtered.map((p) => (
@@ -279,7 +279,7 @@ export function VersionsPage() {
                 <td className="px-2"><Button size="sm" variant="danger" disabled={p.usedByCount > 0} onClick={() => handleDeleteOne(p.dirName)}>删除</Button></td>
               </tr>
             ))}
-            {!filtered.length && <tr><td colSpan={7} className="py-4 text-center text-xs text-slate-400">无匹配的程序版本</td></tr>}
+            {!filtered.length && <tr><td colSpan={7} className="py-4 text-center text-xs text-slate-400">暂无匹配的程序版本</td></tr>}
           </tbody>
         </table>
       </div>

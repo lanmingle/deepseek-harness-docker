@@ -74,10 +74,10 @@ export function ResetEnvDialog(props: ResetEnvDialogProps) {
   /** return  字段配置 */
   return (
     <Modal open={Boolean(env)} title={`重置环境数据：${env.name}`} onClose={onClose}
-      footer={<ModalFooter danger onCancel={onClose} onConfirm={handleReset} confirmText="确认重置（自动备份）" />}>
-      <div className="p-2.5 rounded-lg bg-amber-50 text-amber-800 text-xs mb-3">原数据会先自动移入备份库（可在「存储管理」页恢复）。</div>
+      footer={<ModalFooter danger onCancel={onClose} onConfirm={handleReset} confirmText="确认重置" />}>
+      <div className="p-2.5 rounded-lg bg-amber-50 text-amber-800 text-xs mb-3">重置前将自动备份当前数据，可在「存储管理」中恢复。</div>
       <label className="flex items-center gap-2 text-sm mb-2"><input type="radio" checked={mode === 'template'} onChange={() => setMode('template')} />重置为镜像默认模板</label>
-      <label className="flex items-center gap-2 text-sm mb-2"><input type="radio" checked={mode === 'clone'} disabled={!others.length} onChange={() => setMode('clone')} />从其它环境复制数据覆盖</label>
+      <label className="flex items-center gap-2 text-sm mb-2"><input type="radio" checked={mode === 'clone'} disabled={!others.length} onChange={() => setMode('clone')} />从其他环境克隆数据</label>
       {mode === 'clone' && (
         <div className="pl-6 space-y-2">
           <Select className="w-full" value={sourceEnvId || others[0]?.id || ''} onChange={(e) => setSourceEnvId(e.target.value)}>

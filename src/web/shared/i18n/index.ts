@@ -22,19 +22,19 @@ const MESSAGES: Record<string, string> = {
   /** loginTitle 字段配置 */
   loginTitle: '登录管理后台',
   /** loginSubtitle 字段配置 */
-  loginSubtitle: 'DeepSeek Harness Web 管理与转发服务',
+  loginSubtitle: 'DeepSeek Harness 工作台与运行环境管理',
   /** password 字段配置 */
   password: '管理密码',
   /** passwordPlaceholder 字段配置 */
   passwordPlaceholder: '请输入管理密码',
   /** loginAction 字段配置 */
-  loginAction: '登 录',
+  loginAction: '登录',
   /** loggingIn 字段配置 */
-  loggingIn: '登录中...',
+  loggingIn: '登录中…',
   /** wrongPassword 字段配置 */
   wrongPassword: '密码错误',
   /** openDsh 字段配置 */
-  openDsh: '打开 DSH',
+  openDsh: '打开工作台',
   /** restart 字段配置 */
   restart: '重启',
   /** start 字段配置 */
@@ -94,7 +94,7 @@ const MESSAGES: Record<string, string> = {
   /** error 字段配置 */
   error: '异常',
   /** loading 字段配置 */
-  loading: '加载中...',
+  loading: '加载中…',
   /** retry 字段配置 */
   retry: '重试',
 };

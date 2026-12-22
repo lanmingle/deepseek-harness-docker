@@ -113,7 +113,7 @@ export function TaskLogModal() {
     }
     await apiCancelTask(taskId);
     /** showToast 字段配置 */
-    showToast('已发送取消指令');
+    showToast('已提交取消请求');
   };
 
   /** handleApproveBuilds 处理逻辑。
@@ -229,8 +229,8 @@ export function TaskLogModal() {
         )}
         {incompatible && (
           <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-sm">
-            <div className="mb-2">插件声明的版本范围不兼容当前环境 DSH。</div>
-            <Button variant="danger" size="sm" disabled={busyRetry} onClick={handleExemptRetry}>我已了解风险，授权豁免并强行安装</Button>
+            <div className="mb-2">插件声明的 DSH 版本范围与当前环境不兼容。</div>
+            <Button variant="danger" size="sm" disabled={busyRetry} onClick={handleExemptRetry}>授权豁免并继续安装</Button>
           </div>
         )}
         {failedList.length > 0 && (
@@ -245,7 +245,7 @@ export function TaskLogModal() {
             {strategyReport.disabled && strategyReport.disabled.length > 0 && <div>已暂时停用不兼容插件：{strategyReport.disabled.join('，')}</div>}
           </div>
         ) : null}
-        {result.restartRequired ? <div className="p-2.5 rounded-lg bg-blue-50 text-blue-700 text-xs">修改已保存到环境配置，重启对应环境后生效。</div> : null}
+        {result.restartRequired ? <div className="p-2.5 rounded-lg bg-blue-50 text-blue-700 text-xs">配置已保存，重启对应环境后生效。</div> : null}
       </div>
     </Modal>
   );

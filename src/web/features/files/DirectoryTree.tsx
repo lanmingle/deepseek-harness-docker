@@ -75,9 +75,9 @@ function TreeNode(props: TreeNodeProps) {
       </div>
       {isExpanded && (
         <div>
-          {isLoading && <div className="text-[11px] text-slate-400 py-1" style={{ paddingLeft: `${(depth + 1) * 14 + 12}px` }}>加载中...</div>}
+          {isLoading && <div className="text-[11px] text-slate-400 py-1" style={{ paddingLeft: `${(depth + 1) * 14 + 12}px` }}>加载中…</div>}
           {!isLoading && children.length === 0 && dirsMap[nodePath] && (
-            <div className="text-[11px] text-slate-300 py-0.5" style={{ paddingLeft: `${(depth + 1) * 14 + 12}px` }}>（无子目录）</div>
+            <div className="text-[11px] text-slate-300 py-0.5" style={{ paddingLeft: `${(depth + 1) * 14 + 12}px` }}>暂无子目录</div>
           )}
           {children.map((child) => (
             <TreeNode
@@ -195,7 +195,7 @@ export function DirectoryTree(props: DirectoryTreeProps) {
     <div className="text-xs">
       <div className="flex items-center gap-1 mb-2 pb-2 border-b border-slate-100">
         <button type="button" className={`flex-1 text-left px-2 py-1.5 rounded-md font-medium cursor-pointer ${currentPath === '/' ? 'bg-blue-50 text-blue-700' : 'text-slate-700 hover:bg-slate-100'}`} onClick={() => onSelect('/')}>
-          🗂 根目录（/）
+          根目录
         </button>
         <button type="button" title="刷新目录树" className="px-2 py-1 text-slate-500 hover:text-blue-600 cursor-pointer" onClick={() => { void loadDirs(currentPath || '/', true); void loadDirs('/', true); }}>
           ⟳
@@ -203,7 +203,7 @@ export function DirectoryTree(props: DirectoryTreeProps) {
       </div>
       <div className="max-h-[560px] overflow-auto pr-1">
         {loadingList.includes('/') && rootChildren.length === 0 ? (
-          <div className="text-xs text-slate-400 py-3 text-center">正在加载根目录...</div>
+          <div className="text-xs text-slate-400 py-3 text-center">正在加载根目录…</div>
         ) : (
           rootChildren.map((child) => (
             <TreeNode

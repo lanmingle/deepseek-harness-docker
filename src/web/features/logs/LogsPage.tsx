@@ -142,14 +142,15 @@ export function LogsPage() {
 
   /** return  字段配置 */
   return (
-    <Card title="运行日志（实时滚动与历史输出）" actions={<>
+    <Card title="运行日志" actions={<>
       <Select value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)}>
         <option value="all">全部来源</option><option value="dsh">仅 DSH 输出</option><option value="manager">仅管理服务</option>
       </Select>
       <label className="flex items-center gap-1.5 text-xs text-slate-600"><input type="checkbox" checked={pause} onChange={(e) => setPause(e.target.checked)} />暂停自动滚动</label>
-      <Button size="sm" onClick={() => setLines([])}>清屏</Button>
-      <a href="/__admin/api/storage/download-log" className="px-3 py-1.5 text-xs rounded-lg bg-blue-600 text-white hover:bg-blue-700">下载 dsh.log</a>
+      <Button size="sm" onClick={() => setLines([])}>清空显示</Button>
+      <a href="/__admin/api/storage/download-log" className="px-3 py-1.5 text-xs rounded-lg bg-blue-600 text-white hover:bg-blue-700">下载日志</a>
     </>}>
+      <p className="text-xs text-slate-500 mb-3">实时展示 DSH 与管理服务输出，支持按来源筛选、暂停滚动与下载完整日志文件。</p>
       <div ref={boxRef} className="bg-slate-900 text-slate-100 font-mono text-xs p-3 rounded-lg h-[65vh] overflow-y-auto whitespace-pre-wrap leading-relaxed">
         {filtered.map((l) => <div key={l.id} className={l.source === 'dsh-err' ? 'text-red-300' : l.source === 'manager' ? 'text-blue-300' : ''}>{l.text}</div>)}
       </div>

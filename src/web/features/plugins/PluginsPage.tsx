@@ -142,7 +142,7 @@ export function PluginsPage() {
    */
   const handleRemove = async (name: string): Promise<void> => {
     // 局部变量 ok 用于当前步骤处理
-    const ok = await confirmAction({ title: '卸载插件', message: `确认卸载 ${name}？插件配置与私有数据默认保留。`, danger: true });
+    const ok = await confirmAction({ title: '卸载插件', message: `确认卸载插件 ${name}？插件配置与私有数据默认保留。`, danger: true });
     // 条件满足时执行对应分支处理
     // 控制分支处理说明
     /** if  字段配置 */
@@ -198,7 +198,7 @@ export function PluginsPage() {
     /** if  字段配置 */
     if (mode === 'disable') {
       // 局部变量 ok 用于当前步骤处理
-      const ok = await confirmAction({ title: '停用全部第三方插件', message: '将暂时移出该环境全部第三方插件（不删包和配置），并重启该环境以恢复纯净状态。', danger: true });
+      const ok = await confirmAction({ title: '停用全部第三方插件', message: '将暂时移出该环境全部第三方插件（保留插件包与配置），并重启该环境以恢复纯净状态。', danger: true });
       // 条件满足时执行对应分支处理
       // 控制分支处理说明
       /** if  字段配置 */
@@ -260,26 +260,27 @@ export function PluginsPage() {
   return (
     <>
       <Card
-        title="插件管理（按环境独立维护插件版本与启用状态）"
+        title="插件管理"
         actions={<>
           <Select value={envId} onChange={(e) => { setEnvId(e.target.value); setSelected([]); }}>
             {envs.map((e) => <option key={e.id} value={e.id}>{e.name} (DSH {e.dshVersion})</option>)}
           </Select>
           <Button size="sm" onClick={() => void load()}>刷新</Button>
-          <a href="/" target="_blank" rel="noopener" className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white">DSH 自带插件页 ↗</a>
+          <a href="/" target="_blank" rel="noopener" className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white">DSH 原生插件页</a>
         </>}
       >
-        {currentEnvMeta && envId !== (envs.find((e) => e.isCurrent)?.id || '') && <div className="mb-3 p-2.5 rounded-lg bg-blue-50 text-blue-800 text-xs">正在管理非当前运行环境的插件：所有操作只写入该环境数据目录，不影响当前正在运行的 DSH。</div>}
+        <p className="text-xs text-slate-500 mb-3">按环境维护插件版本、启用状态与兼容性；核心组件受保护，不可禁用。</p>
+        {currentEnvMeta && envId !== (envs.find((e) => e.isCurrent)?.id || '') && <div className="mb-3 p-2.5 rounded-lg bg-blue-50 text-blue-800 text-xs">当前正在管理非激活环境的插件，操作仅写入该环境数据目录，不影响正在运行的 DSH。</div>}
         <div className="flex flex-wrap items-center gap-2 mb-3">
-          <Input className="!w-72" value={spec} onChange={(e) => setSpec(e.target.value)} placeholder="输入包名或 包@版本" />
+          <Input className="!w-72" value={spec} onChange={(e) => setSpec(e.target.value)} placeholder="输入插件包名或“包名@版本”" />
           <Button variant="primary" size="sm" onClick={handleInstall}>安装插件</Button>
-          <Button size="sm" onClick={() => setSyncOpen(true)}>同步插件到其它环境</Button>
+          <Button size="sm" onClick={() => setSyncOpen(true)}>同步插件到其他环境</Button>
           <Button size="sm" onClick={() => handleSafeMode('disable')}>停用全部第三方插件</Button>
           <Button size="sm" onClick={() => handleSafeMode('restore')}>恢复停用前插件</Button>
         </div>
         <details className="mb-3 text-xs">
-          <summary className="cursor-pointer text-blue-600">按清单批量安装（粘贴多行或空格分隔的包@版本）</summary>
-          <textarea rows={3} value={batchText} onChange={(e) => setBatchText(e.target.value)} placeholder="每行一个包名@版本" className="w-full mt-2 p-2 rounded-lg border border-slate-300 font-mono" />
+          <summary className="cursor-pointer text-blue-600">按清单批量安装（每行一个“包名@版本”，或空格分隔）</summary>
+          <textarea rows={3} value={batchText} onChange={(e) => setBatchText(e.target.value)} placeholder="每行一个“包名@版本”" className="w-full mt-2 p-2 rounded-lg border border-slate-300 font-mono" />
           <div className="flex gap-2 mt-1.5">
             <Button size="sm" onClick={() => setBatchText((data?.defaultPlugins || []).join('\n'))}>填入镜像默认插件清单</Button>
             <Button size="sm" variant="primary" onClick={async () => {
@@ -306,14 +307,14 @@ export function PluginsPage() {
           </div>
         </details>
         <div className="flex flex-wrap items-center gap-2 mb-2 text-xs">
-          <Input className="!w-44" value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索插件名..." />
+          <Input className="!w-44" value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索插件名称" />
           <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
             <option value="all">全部状态</option><option value="enabled">已启用</option><option value="disabled">已禁用</option><option value="incompatible">不兼容</option><option value="exempted">已豁免</option>
           </Select>
           <span className="text-slate-400">|</span>
           <Button size="sm" onClick={() => handleBatch('enable')}>批量启用</Button>
           <Button size="sm" onClick={() => handleBatch('disable')}>批量禁用</Button>
-          <Button size="sm" onClick={() => handleBatch('upgrade-compatible')}>升级兼容最新版</Button>
+          <Button size="sm" onClick={() => handleBatch('upgrade-compatible')}>升级到兼容版本</Button>
           <Button size="sm" variant="danger" onClick={() => handleBatch('remove')}>批量卸载</Button>
         </div>
         <div className="overflow-x-auto">
@@ -327,7 +328,7 @@ export function PluginsPage() {
                   <td className="px-2 font-mono text-xs">{p.version}</td>
                   <td className="px-2"><input type="checkbox" className="w-4 h-4 accent-blue-600 cursor-pointer" checked={p.enabled} onChange={() => handleToggle(p)} /></td>
                   <td className="px-2"><CompatBadge status={p.compat} /><div className="text-[11px] text-slate-400 max-w-52 truncate" title={p.requirement}>{p.requirement}</div></td>
-                  <td className="px-2"><div className="flex flex-wrap gap-1.5"><Button size="sm" onClick={() => setVerTarget(p)}>更换版本/升降</Button><Button size="sm" onClick={() => setExTarget(p)}>豁免</Button><Button size="sm" variant="danger" onClick={() => handleRemove(p.name)}>卸载</Button></div></td>
+                  <td className="px-2"><div className="flex flex-wrap gap-1.5"><Button size="sm" onClick={() => setVerTarget(p)}>变更版本</Button><Button size="sm" onClick={() => setExTarget(p)}>豁免</Button><Button size="sm" variant="danger" onClick={() => handleRemove(p.name)}>卸载</Button></div></td>
                 </tr>
               ))}
             </tbody>
@@ -335,7 +336,7 @@ export function PluginsPage() {
         </div>
       </Card>
 
-      <Card title="镜像官方可选 Bundle（随 DSH 自带，一键开关免下载）">
+      <Card title="官方可选组件（随 DSH 自带，无需下载）">
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead><tr className="text-left text-slate-500 border-b border-line"><th className="py-1.5">包名</th><th>版本</th><th>启用</th></tr></thead>
@@ -349,7 +350,7 @@ export function PluginsPage() {
         </div>
       </Card>
 
-      <Card title="系统核心保护组件（只读，不可禁用）">
+      <Card title="核心保护组件（只读，不可禁用）">
         <div className="flex flex-wrap gap-1.5">{(data?.core || []).map((c) => <Badge key={c.name} tone="gray">🔒 {c.name}</Badge>)}</div>
       </Card>
 
