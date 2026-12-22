@@ -2,7 +2,7 @@
   "name": "dsh-admin",
   "version": "0.0.1",
   "private": true,
-  "description": "DSH 管理服务（admin 变体）：页面安装/切换 DSH 版本、配置 npm 源、托管 DSH 进程并反向代理",
+  "description": "DSH 管理服务",
   "main": "index.js",
   "dependencies": {
     "http-proxy": "^1.18.1"

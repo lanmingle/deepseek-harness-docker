@@ -2,7 +2,7 @@
   "name": "dsh-proxy",
   "version": "0.0.1",
   "private": true,
-  "description": "DSH HTTP+WebSocket reverse proxy with Basic Auth and crypto.randomUUID polyfill",
+  "description": "DSH 代理服务",
   "main": "index.js",
   "dependencies": {
     "http-proxy": "^1.18.1"

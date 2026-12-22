@@ -1,6 +1,5 @@
-node_modules
-proxy/node_modules
-manager/node_modules
 .git
 *.log
 *.err
+proxy/node_modules
+manager/node_modules

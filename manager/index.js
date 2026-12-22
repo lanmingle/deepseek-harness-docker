@@ -1,16 +1,5 @@
 #!/usr/bin/env node
-// deepseek-harness 管理服务（admin 变体入口）
-//
-// 职责：
-//   1. 服务管理员页面（/__admin/）与 API：选择/安装/切换 DSH 版本、配置 npm 源；
-//   2. 托管 DSH 进程（启动/停止/重启/等待就绪）；
-//   3. 对 DSH Web UI 做反向代理（复用旧代理的 polyfill / loopback / Origin / Basic Auth / WS 逻辑）；
-//   4. 未安装或 DSH 未运行时，访问 / 自动跳转到管理员页。
-//
-// 数据持久化约定：
-//   - DSH 安装到 INSTALL_DIR（建议挂载命名卷，如 dsh-install:/usr/local/opt/dsh），已装版本与状态文件都在卷上，
-//     容器重建后无需重装，管理服务启动时自动识别并拉起 DSH；
-//   - DSH 自身配置/会话仍在 ~/.dsh（建议挂载 dsh-data:/root/.dsh）。
+
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -20,37 +9,29 @@ const crypto = require('crypto');
 const { serveIndex, injectIntoHead } = require('../proxy/upstream-token.js');
 const { attachBodyTransform } = require('../proxy/compression.js');
 
-// ── 端口与环境 ────────────────────────────────────────────────
 const DSH_PORT = Number(process.env.DSH_PORT) || 3079;
 const LISTEN_PORT = Number(process.env.PROXY_PORT) || 3080;
 const TARGET_ORIGIN = `http://127.0.0.1:${DSH_PORT}`;
 const DSH_WEB_LOG = process.env.DSH_WEB_LOG || '/app/.dsh-web.log'; // DSH 运行日志落盘，供 launch-token 打捞
 
-// DSH 安装目录（应挂载持久卷 dsh-install:/usr/local/opt/dsh）
 const INSTALL_DIR = process.env.DSH_INSTALL_DIR || '/usr/local/opt/dsh';
 const DSH_BIN = path.join(INSTALL_DIR, 'bin', 'dsh');
 const DSH_PKG_JSON = path.join(INSTALL_DIR, 'lib', 'node_modules', '@deepseek-ai', 'dsh', 'package.json');
 const MANAGER_DIR = path.join(INSTALL_DIR, 'manager');
 const STATE_FILE = path.join(MANAGER_DIR, 'state.json');
 
-// npm 源：默认值（容器启动环境变量 NPM_CONFIG_REGISTRY 可覆盖）+ 管理员页面保存值（优先级最高）
 const DEFAULT_REGISTRY = process.env.NPM_CONFIG_REGISTRY || 'https://registry.npmmirror.com';
 
-// Windows 本地调试时 npm 是 npm.cmd；Linux 容器内是 npm
 const NPM_CMD = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
-// Alpine/musl 下 node-pty 需从源码编译：放行其安装脚本并强制跳过预编译产物
-// （npm 11 默认跳过依赖安装脚本；node-pty 的 Linux 预编译产物为 glibc，musl 不可用）
 const DSH_NPM_EXTRA_ARGS = ['--allow-scripts=node-pty'];
 const DSH_NPM_EXTRA_ENV = { npm_config_build_from_source: 'true' };
 
-// Basic Auth（与旧代理一致：两个都设置才启用）
 const AUTH_USER = process.env.PROXY_USERNAME || '';
 const AUTH_PASS = process.env.PROXY_PASSWORD || '';
 const AUTH_REALM = 'dsh-admin';
 const PUBLIC_PATHS = new Set(['/manifest.webmanifest', '/favicon.svg', '/favicon.ico']);
 
-// ── 状态（含 npm 源配置）─────────────────────────────────────
 let state = loadState();
 function loadState() {
   try {
@@ -78,7 +59,6 @@ function registryInfo() {
   };
 }
 
-// ── 基础工具 ──────────────────────────────────────────────────
 function sleep(ms) {
   return new Promise(r => setTimeout(r, ms));
 }
@@ -93,7 +73,6 @@ function actualVersion() {
   }
 }
 
-// ── DSH 进程管理 ─────────────────────────────────────────────
 let dshProc = null;
 let dshReady = false;
 
@@ -110,7 +89,6 @@ function bootDsh() {
     console.log(`[manager] 启动 DSH: ${DSH_BIN} web --port ${DSH_PORT}`);
     const p = spawn(DSH_BIN, ['web', '--port', String(DSH_PORT)], { env, stdio: 'pipe' });
     dshProc = p;
-    // DSH 运行日志：同一份内容同时写容器输出（可见）与 DSH_WEB_LOG 落盘（供 launch-token 打捞）
     const logStream = fs.createWriteStream(DSH_WEB_LOG, { flags: 'a' });
     p.stdout.on('data', d => { logStream.write(d); process.stdout.write(`[dsh] ${d}`); });
     p.stderr.on('data', d => { logStream.write(d); process.stderr.write(`[dsh] ${d}`); });
@@ -164,7 +142,6 @@ async function waitDshReady(timeoutMs = 120000) {
   return false;
 }
 
-// ── 安装（流式日志 → SSE）────────────────────────────────────
 let installing = false;
 let installMeta = { running: false, version: null, ok: null, done: false };
 const sseClients = new Set();
@@ -176,7 +153,6 @@ function broadcast(event, data) {
   }
 }
 
-// 管理性日志：同一条内容同时进 SSE（前端）与容器日志（docker logs）
 function emitLog(line) {
   broadcast('log', { line });
   process.stdout.write(`[manager-cmd] ${line}\n`);
@@ -204,8 +180,6 @@ function runCmd(cmd, args, env, onLine) {
     child.stdout.on('data', push);
     child.stderr.on('data', push);
     child.on('error', reject);
-    // 用 exit 而非 close：npm 会派生 node-gyp/make 等子进程并可能继承管道，
-    // 导致 close 在命令真正结束后一直不触发（表现为安装任务卡在"安装中"）
     child.on('exit', (code, sig) => {
       if (buf.trim()) {
         process.stdout.write(`[manager-cmd] ${buf.trim()}\n`); // 同时进容器日志
@@ -242,19 +216,16 @@ async function installDsh(version, registry) {
   }
   installMeta.ok = ok;
   installMeta.done = true;
-  installMeta.running = false; // 复位安装中标志，否则页面顶部状态会一直显示「安装中」
+  installMeta.running = false;
   installing = false;
   broadcast('done', { ok, version: actualVersion() });
   if (ok) {
-    // 必须先停掉旧进程再启动：bootDsh 有 dshProc 就会直接返回，
-    // 否则运行中的仍是旧版本 DSH
     const r = await restartDsh();
     broadcast('boot', { ok: r.ok, reason: r.reason || '' });
   }
   return { ok };
 }
 
-// ── 版本列表（npm view，缓存 5 分钟）──────────────────────────
 let versionsCache = { key: null, at: 0, data: null };
 async function fetchVersions(force = false) {
   const key = effectiveRegistry();
@@ -290,7 +261,6 @@ async function fetchVersions(force = false) {
   return out;
 }
 
-// ── Basic Auth（与旧代理一致）────────────────────────────────
 function safeEqual(a, b) {
   const ba = Buffer.from(String(a));
   const bb = Buffer.from(String(b));
@@ -317,11 +287,8 @@ function rejectUpgrade(socket) {
   socket.end(`HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="${AUTH_REALM}"\r\nConnection: close\r\n\r\n`);
 }
 
-// ── 反向代理（复用旧代理逻辑）────────────────────────────────
-// crypto.randomUUID polyfill：局域网 IP 是非安全上下文，DSH 前端依赖该 API 生成 rpcId
 const POLYFILL = '<script>(function(){try{if(typeof crypto!=="undefined"&&crypto&&typeof crypto.randomUUID!=="function"){crypto.randomUUID=function(){var b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;var h="";for(var i=0;i<16;i++){h+=b[i].toString(16).padStart(2,"0")}return h.slice(0,8)+"-"+h.slice(8,12)+"-"+h.slice(12,16)+"-"+h.slice(16,20)+"-"+h.slice(20)}}}catch(e){}})();</script>';
 const HTML_INJECT = POLYFILL;
-// isLoopbackHostname 恒真改写：局域网访问也能用设置类功能
 const LOOPBACK_JS_NEEDLE = 'isLoopbackHostname(pageLocation.hostname)';
 const LOOPBACK_JS_REPLACEMENT = 'true';
 
@@ -333,17 +300,11 @@ proxy.on('proxyRes', (proxyRes, req, res) => {
   const isJs = ct.includes('javascript');
   if (!isHtml && !isJs) return;
 
-  // 兼容浏览器/上游的所有压缩形态（gzip / deflate / br，以及不压缩的 identity）：
-  // 缓冲整个响应体 → 按 Content-Encoding 解压成明文 → 完成 HTML/JS 改写 → 再按原编码
-  // 重压回传。这样无论上游是否开启压缩、压缩成哪种格式，下面的改写逻辑都能生效。
-  // （上一版做法是转发时剥离 Accept-Encoding 强制上游返回明文，这里不再依赖该前提）
   attachBodyTransform(res, proxyRes, plain => {
     const text = plain.toString('utf8');
     if (isHtml) {
-      // HTML：注入 polyfill 与「管理」悬浮按钮
       return Buffer.from(injectIntoHead(text, HTML_INJECT));
     }
-    // JS：仅当命中目标判定串时才改写（未命中返回 null → 原样透传，不做无谓重压）
     if (text.includes(LOOPBACK_JS_NEEDLE)) {
       return Buffer.from(text.split(LOOPBACK_JS_NEEDLE).join(LOOPBACK_JS_REPLACEMENT));
     }
@@ -352,11 +313,8 @@ proxy.on('proxyRes', (proxyRes, req, res) => {
 });
 function alignOrigin(req) {
   if (req.headers.origin) req.headers.origin = TARGET_ORIGIN;
-  // 注意：不再剥离 Accept-Encoding。上游无论是否压缩（gzip/deflate/br 均可），
-  // proxyRes 的压缩兼容管线都会「解压 → 改写 → 重压」，保留带宽收益。
 }
 
-// ── 管理员页面 ───────────────────────────────────────────────
 let adminHtmlCache = null;
 function serveAdmin(res) {
   if (!adminHtmlCache) adminHtmlCache = fs.readFileSync(path.join(__dirname, 'admin.html'), 'utf8');
@@ -417,7 +375,7 @@ async function handleApi(req, res, pathname, u) {
       const version = String(body.version || '').trim();
       if (!version) return send(400, { ok: false, error: '缺少版本号' });
       if (installing) return send(409, { ok: false, error: '已有安装任务进行中' });
-      installDsh(version, effectiveRegistry()); // 异步执行，进度走 SSE
+      installDsh(version, effectiveRegistry());
       return send(200, { ok: true, started: true, version });
     }
     if (pathname === '/__admin/api/restart' && req.method === 'POST') {
@@ -442,7 +400,6 @@ async function handleApi(req, res, pathname, u) {
   }
 }
 
-// ── HTTP 服务 ────────────────────────────────────────────────
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url ?? '/', 'http://admin');
   const pathname = u.pathname;
@@ -450,10 +407,7 @@ const server = http.createServer(async (req, res) => {
 
   if (pathname === '/__admin' || pathname === '/__admin/') return serveAdmin(res);
   if (pathname.startsWith('/__admin/api/')) return handleApi(req, res, pathname, u);
-
-  // 其余路径：DSH 就绪则反代，否则跳到管理员页
   if (dshReady) {
-    // 根目录 GET 走 serveIndex：上游(如官方 0.1.2+)返回 401 时携带 launch token 重发一次
     if (req.method === 'GET' && pathname === '/') {
       const handled = await serveIndex(req, res, { origin: TARGET_ORIGIN, transformHtml: html => injectIntoHead(html, HTML_INJECT) });
       if (handled) return;
@@ -480,7 +434,6 @@ server.listen(LISTEN_PORT, '0.0.0.0', () => {
   console.log(`[manager] 管理员页面: http://<host>:${LISTEN_PORT}/__admin/（未安装 DSH 时访问 / 会自动跳转）`);
   console.log(`[manager] npm 源: 默认 ${DEFAULT_REGISTRY}${state.registry ? `，页面已配置 ${state.registry}` : ''}`);
   if (isDshInstalled()) {
-    // 镜像预装 / 卷上已有 DSH 时，同步版本到状态，保证页面「当前版本」正常显示
     if (!state.installedVersion) {
       state.installedVersion = actualVersion();
       state.requestedVersion = state.installedVersion;
