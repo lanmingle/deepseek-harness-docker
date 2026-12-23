@@ -1,4 +1,4 @@
-// 被测对象：前端基础组件 Button、Badge 与 Modal（React 19 + tailwind-variants 渲染与弹窗栈测试）
+// 被测对象：基础组件 Button、Badge 与 Modal（React 19 渲染、变体类名、弹窗栈与输入法组合态 Esc 处理）
 import type { ReactNode } from 'react';
 
 import { afterEach, describe, expect, it } from '@rstest/core';
@@ -9,7 +9,7 @@ import { Button } from '@/shared/components/ui/Button';
 import { Modal } from '@/shared/components/ui/Modal';
 
 afterEach(() => {
-  // 清理 Testing Library 挂载的 DOM 节点避免跨用例污染
+  // 清理 Testing Library 挂载的 DOM，避免跨用例污染
   cleanup();
 });
 

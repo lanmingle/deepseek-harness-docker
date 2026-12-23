@@ -1,4 +1,4 @@
-// 工具链探测：低并发收集容器内语言与工具版本并按名称专属规则解析与广播
+// 工具链探测：以并发上限 2 收集容器内语言与工具版本，按名称专属规则解析并广播
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 
@@ -63,7 +63,7 @@ const PROBE_PARSE_RULES: Record<string, ProbeParseRule[]> = {
   Helm: [{ re: /v?\d+\.\d+\.\d+[^\s]*/ }],
 };
 
-/** 按工具名称专属规则从探测命令原始输出中提取版本文本，无法匹配时回退首条版本行。 */
+/** 按工具名称专属正则从探测输出提取版本文本，无法匹配时回退首条版本行。 */
 export const parseProbeOutput = (name: string, out: string): string => {
   const text = String(out || '').replace(/\r/g, '');
   const lines = text.split('\n').map((s) => s.trim()).filter(Boolean);
@@ -115,7 +115,7 @@ export const initToolchains = (): void => {
 };
 
 export const collectToolchains = (): Promise<void> => {
-  // 单飞复用同一探测 Promise，避免并发刷新突破探测子进程并发上限或互相覆盖状态
+  // 单飞复用同一探测 Promise，避免并发刷新突破探测并发上限或互相覆盖状态
   if (inflight) {
     return inflight;
   }
@@ -125,7 +125,7 @@ export const collectToolchains = (): Promise<void> => {
   let run: Promise<void> = Promise.resolve();
   run = (async () => {
     try {
-      // 限制并发为 2 个探测子进程，避免启动阶段同时拉起大量 java/mvn 探测进程挤占内存与 CPU
+      // 并发限制为 2 个探测子进程，避免启动阶段同时拉起大量 java/mvn 探测进程挤占内存与 CPU
       const results: { name: string; version: string }[] = new Array(PROBES.length);
       let cursor = 0;
       const worker = async (): Promise<void> => {
@@ -136,6 +136,7 @@ export const collectToolchains = (): Promise<void> => {
         }
       };
       await Promise.all([worker(), worker()]);
+      // 仅当本次仍是最新探测时回写状态并广播，避免旧结果覆盖新状态
       if (seq === runSeq) {
         state = { loading: false, items: results };
         broadcast('toolchains', state);

@@ -1,4 +1,4 @@
-// 环境升级/降级改绑版本弹窗：支持派生新环境或原地改绑，内置四种插件策略与降级说明
+// 环境改绑 DSH 版本弹窗：支持派生新环境或原地变更，内置四种插件策略与降级兼容提示
 import { useEffect, useState } from 'react';
 
 import { request } from '@/shared/api/client';
@@ -33,7 +33,7 @@ export function ChangeVersionDialog(props: ChangeVersionDialogProps) {
   const [submitting, setSubmitting] = useState(false);
   const openTask = useTaskStore((s) => s.openTask);
 
-  // 依赖 env?.id 而非 env 对象引用：列表刷新不会重置用户已输入内容
+  // 仅依赖 env?.id，列表刷新产生新对象时不会重置用户已输入的内容
   useEffect(() => {
     if (!env) {
       return;
@@ -61,7 +61,7 @@ export function ChangeVersionDialog(props: ChangeVersionDialogProps) {
 
   const handleModeChange = (next: ChangeMode): void => {
     setMode(next);
-    // 原地变更时保持原运行状态：运行中的环境默认勾选变更后启动，派生默认不切换
+    // 原地变更沿用原运行状态：运行中的环境默认变更后启动，派生模式默认不切换
     setSwitchAfter(next === 'inplace' ? Boolean(env.running) : false);
   };
 

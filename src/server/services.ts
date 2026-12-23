@@ -1,4 +1,4 @@
-// 环境与版本编排：默认环境自愈、环境克隆切换升降级、插件策略、备份恢复与任务编排
+// 环境与插件编排：默认环境自愈、环境创建/克隆/切换/升降级、插件策略与同步、备份恢复及任务流水线
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -22,9 +22,9 @@ export const getRuntimeFallback = () => {
 };
 
 export const ensureDefaultEnvironment = (): void => {
-  // 先把旧数据卷中的分散目录迁移到统一布局，再执行自愈与默认环境初始化
+  // 先将旧数据卷分散目录迁入统一布局，再执行预装自愈与默认环境初始化
   migrateDataLayout();
-  // 启动时自愈被外部挂载卷遮盖而缺失的预装程序目录
+  // 自愈被外部挂载卷遮盖而缺失的预装程序目录
   ensurePresetProgram();
   fs.mkdirSync(paths.dataDir, { recursive: true });
   fs.mkdirSync(paths.envsDir, { recursive: true });
@@ -54,7 +54,7 @@ export const ensureDefaultEnvironment = (): void => {
     updateConfig((c) => { c.currentEnvId = Object.keys(c.environments)[0] || ''; });
   }
 
-  // 默认环境自愈只补缺不覆盖用户清单：package.json 缺失才铺种子，node_modules 缺失仅提示
+  // 默认环境自愈只补缺不覆盖用户清单：缺 package.json 才铺种子，缺 node_modules 仅告警
   const freshCfg = getConfig();
   if (freshCfg.environments.default) {
     const defaultHome = envHome('default');
@@ -124,7 +124,7 @@ export const startDshFlow = (): void => {
   if (!id) {
     throw new HttpError(400, '尚未创建任何环境');
   }
-  // 编排队列异常必须兜底捕获，避免未处理拒绝导致管理进程退出；失败状态由 dsh 模块广播
+  // 生命周期队列异常必须兜底捕获，避免未处理拒绝使管理进程退出；失败状态由 dsh 模块广播
   void enqueueLifecycle(() => startEnvNow(id)).catch((e) => {
     console.error('[manager] 启动 DSH 失败:', e instanceof Error ? e.message : String(e));
   });
@@ -148,9 +148,7 @@ export const restartDshFlow = (): void => {
   });
 };
 
-/** 环境任务执行回调类型 */
 type EnvTaskRunner<T = unknown> = (task: Task) => Promise<T>;
-/** 环境任务业务结果判定回调类型 */
 type EnvTaskBusinessMapper<T = unknown> = (result: T) => { ok: boolean; error?: string } | null;
 
 interface RunEnvTaskOptions<T = unknown> {
@@ -168,7 +166,7 @@ interface FailedItemLike {
   reason?: unknown;
 }
 
-/** 通用业务失败判定：结果包含非空 failed 数组（或旧 businessError 标记）时视为任务失败。
+/** 判定业务结果是否失败：非空 failed 数组或 businessError=true 均视为失败并生成摘要。
  * @param result runner 返回结果
  * @returns 业务失败摘要或 null
  */
@@ -208,15 +206,14 @@ const detectFailedResult = (result: unknown): { ok: boolean; error?: string } | 
 
 const runEnvTask = <T>(params: RunEnvTaskOptions<T>): Task => {
   const { envId, type, label, lockEnvIds, runner, businessResult } = params;
-  // 已成功获取的环境锁列表，便于失败与收尾时精确释放
+  // 记录本次已获取的环境锁，失败回滚与收尾时只释放这些
   const acquired: string[] = [];
-  // 去重后逐个加锁，避免重复 ID 导致回滚遗漏
+  // 去重后逐个加锁，任一失败立即释放本次已获取的锁
   for (const id of new Set(lockEnvIds)) {
     try {
       acquireEnvLock(id, label);
       acquired.push(id);
     } catch (e) {
-      // 仅释放本次已成功获取的锁
       for (const done of acquired) {
         releaseEnvLock(done);
       }
@@ -256,7 +253,7 @@ const runEnvTask = <T>(params: RunEnvTaskOptions<T>): Task => {
   return task;
 };
 
-// 同版本 DSH 程序安装单飞表：并发创建环境/安装任务共享同一次在线安装
+// 同版本 DSH 程序安装单飞表：并发创建环境或安装任务共享同一次在线安装
 const programInstallInflight = new Map<string, Promise<string>>();
 
 const installProgramShared = async (cleanSpec: string, task: Task): Promise<string> => {
@@ -291,7 +288,7 @@ const ensureProgramVersion = async (spec: string, task: Task): Promise<string> =
  */
 export const preflightPlugins = (sourceEnvId: string, targetDshVersion: string, sourceMode: 'env' | 'template' | 'blank' = 'env') => {
   const mode = sourceMode === 'template' || sourceMode === 'blank' ? sourceMode : 'env';
-  // profileDir 指向实际 profiles/web 目录，用于定位插件 node_modules 元数据
+  // profileDir 指向实际 profiles/web 目录，用于读取插件 node_modules 元数据
   let profileDir = '';
   let m: ProfileManifest | null = null;
   let exemptions: Record<string, string[]> = {};
@@ -369,7 +366,7 @@ const createEnvCore = async (opts: CreateEnvOptions, task: Task): Promise<{ envI
   const prevEnvId = cfg.currentEnvId;
   const prevMeta = prevEnvId && cfg.environments[prevEnvId] ? { ...cfg.environments[prevEnvId] } : null;
   const runningEnvId = isCurrentProcessRunning() ? (getDshStatus().runningEnvId || prevEnvId) : '';
-  // 仅当克隆的源环境正是当前运行环境时才需要在复制前暂停；switchAfter 的停止统一放到最后切换阶段
+  // 仅当克隆源正是当前运行环境时才在复制前暂停；switchAfter 的停止统一放到最后切换阶段
   const pauseSourceForClone = opts.source === 'clone' && Boolean(runningEnvId) && opts.sourceEnvId === runningEnvId;
   const switchAfter = Boolean(opts.switchAfter);
 
@@ -439,7 +436,7 @@ const createEnvCore = async (opts: CreateEnvOptions, task: Task): Promise<{ envI
     }
     return { envId: id, strategyReport };
   } catch (e) {
-    // 失败回滚：清理新环境元数据与目录
+    // 失败回滚：清理新环境元数据与目录，恢复 currentEnvId 并按需重启原环境
     if (metaWritten) {
       try { deleteEnvMeta(id); } catch { }
     }
@@ -451,7 +448,7 @@ const createEnvCore = async (opts: CreateEnvOptions, task: Task): Promise<{ envI
       const fallbackId = prevEnvId && cfgAfter.environments[prevEnvId] ? prevEnvId : (Object.keys(cfgAfter.environments)[0] || '');
       try { updateConfig((c) => { c.currentEnvId = fallbackId; }); } catch { }
     }
-    // 本次流程停过原本运行的原环境时恢复其运行（使用进入前的 prevEnvId）
+    // 本次流程停过原运行环境时恢复其运行（使用进入前的 prevEnvId）
     if (stoppedOriginal && prevEnvId && prevMeta) {
       try {
         const nowCfg = getConfig();
@@ -535,7 +532,7 @@ interface ChangeEnvVersionFlowOptions {
   newName?: string;
 }
 
-/** 将备份目录移回环境目录并清理对应 .json 元数据，避免备份库残留孤儿记录。
+/** 将备份目录移回环境目录并删除对应 .json 元数据，避免备份库残留孤儿记录。
  * @param backupDirName 备份目录名
  * @param targetDir 目标环境目录
  * @returns 是否实际完成恢复
@@ -603,7 +600,7 @@ export const changeEnvVersionFlow = (params: ChangeEnvVersionFlowOptions): Task 
       }
       return { ok: true, version: realVer, backup: backupDir, strategyReport };
     } catch (e) {
-      // 回滚元数据版本与原 profile 目录，再按需重启原环境
+      // 回滚元数据版本与原 profile 目录，再按需重启环境
       if (prevMeta) {
         try {
           updateConfig((c) => {
@@ -650,7 +647,7 @@ export const editEnvironment = (id: string, patch: { name?: string; note?: strin
   const nextName = patch.name !== undefined ? String(patch.name).trim() : '';
   const nextVersion = patch.dshVersion !== undefined ? String(patch.dshVersion).trim() : '';
   const nextWorkDir = patch.workDir !== undefined ? String(patch.workDir).trim() : '';
-  // 版本目录名只允许安全字符，避免写入非法值导致状态接口与启动流程异常
+  // 版本目录名只允许安全字符，避免非法值导致状态接口与启动流程异常
   if (nextVersion && !isSafeSegment(nextVersion)) {
     throw new HttpError(400, `非法 DSH 版本号: ${nextVersion}`);
   }
@@ -659,7 +656,7 @@ export const editEnvironment = (id: string, patch: { name?: string; note?: strin
   }
   const workDirChanged = Boolean(nextWorkDir) && nextWorkDir !== (cur.workDir || '');
   const versionChanged = Boolean(nextVersion) && nextVersion !== (cur.dshVersion || '');
-  // 仅在值真正变化时检查运行与后台任务占用，避免运行中环境只改名称/备注被误拒
+  // 仅在值真正变化时检查运行与后台任务占用，避免运行中环境只改名称或备注被误拒
   if (workDirChanged || versionChanged) {
     if (isProcessRunningFor(id)) {
       throw new HttpError(409, '环境正在运行中，请先切换或停止后再修改工作目录或版本绑定');
@@ -701,7 +698,7 @@ export const deleteEnvironments = async (ids: string[], withBackup = true): Prom
       if (isProcessRunningFor(id) || cfg.currentEnvId === id) {
         throw new Error('当前激活/正在运行的环境不可删除，请先切换到其它环境');
       }
-      // 环境正在执行后台任务时禁止删除，避免与任务写入并发冲突
+      // 环境执行后台任务时禁止删除，避免与任务写入并发冲突
       if (lockedEnvIds().includes(id)) {
         throw new Error('该环境正在执行后台任务，请等待完成后再删除');
       }
@@ -731,7 +728,7 @@ interface ResetEnvironmentFlowOptions {
 export const resetEnvironmentFlow = (params: ResetEnvironmentFlowOptions): Task => {
   const { envId, mode, sourceEnvId, includeSessions = true } = params;
   getMetaOrThrow(envId);
-  // 复制模式不允许将源环境指向自身，避免重复加锁与无意义自拷贝
+  // 复制模式不允许源环境指向自身，避免重复加锁与无意义自拷贝
   if (mode === 'clone' && sourceEnvId && sourceEnvId === envId) {
     throw new HttpError(400, '克隆源环境不能与目标环境相同');
   }
@@ -757,7 +754,7 @@ export const resetEnvironmentFlow = (params: ResetEnvironmentFlowOptions): Task 
       fs.mkdirSync(dir, { recursive: true });
       if (mode === 'template') {
         if (meta.template === 'official') {
-          // 空白官方环境重置后保持空目录，不铺默认种子插件
+          // 空白官方环境重置后保持空目录，等待 DSH 原生初始化
           appendTaskLog(task, '[manager] 目标为空白官方环境，已保持空目录等待 DSH 原生初始化');
         } else {
           await applyTemplateHome(dir);
@@ -812,8 +809,8 @@ export const listEnvironmentsView = async (opts: { includeSize?: boolean } = {})
   return list;
 };
 
-/** 将安装 spec 解析为可写入豁免键的精确版本号。
- * 支持精确版本、dist-tag 与 semver 范围；无法确定时返回 null，避免写入 latest 等无效键。
+/** 将安装 spec 解析为可写入豁免键的精确版本号，支持精确版本、dist-tag 与 semver 范围。
+ * 无法确定时返回 null，避免写入 latest 等无效键。
  * @param spec 用户输入的插件 spec
  * @param pkgName 已解析出的包名
  * @returns 精确版本号或 null
@@ -979,11 +976,11 @@ export const pluginToggleFlow = async (envId: string, changes: { name: string; e
   }
   const meta = getMetaOrThrow(envId);
   const home = envHome(envId);
-  // 所有异步查询先完成，锁检查通过后同步落盘，消除检查与写入之间的竞态窗口
+  // 先完成全部异步查询，锁检查通过后再同步写入配置，消除检查与写入之间的竞态窗口
   const protectedNames = await getProtectedBundleNames(meta.dshVersion);
   const data = await listPluginsForHome(home, meta.dshVersion);
   const availableNames = Array.from(new Set([...data.plugins.map((p) => p.name), ...data.optionals.map((o) => o.name), ...data.core.map((c) => c.name)]));
-  // 环境正在执行后台任务时禁止直接改写 profile，避免与安装任务并发丢失配置
+  // 环境执行后台任务时禁止直接改写 profile，避免与安装任务并发丢失配置
   if (lockedEnvIds().includes(envId)) {
     throw new HttpError(409, '该环境正在执行后台任务，请等待完成后再操作');
   }
@@ -1005,7 +1002,7 @@ export const pluginBatchFlow = (envId: string, action: 'enable' | 'disable' | 'u
     const failed: { name: string; reason: string }[] = [];
 
     if (action === 'enable' || action === 'disable') {
-      // 服务端计算受保护核心包名与合法可选插件集合，禁止禁用核心与启用不存在的插件
+      // 服务端计算受保护核心包名与合法可选插件集合，禁止禁用核心或启用不存在的插件
       const protectedNames = await getProtectedBundleNames(meta.dshVersion);
       const data = await listPluginsForHome(home, meta.dshVersion);
       const availableNames = Array.from(new Set([...data.plugins.map((p) => p.name), ...data.optionals.map((o) => o.name), ...data.core.map((c) => c.name)]));
@@ -1047,7 +1044,7 @@ export const pluginBatchFlow = (envId: string, action: 'enable' | 'disable' | 'u
             succeeded.push(name);
           }
         } else if (action === 'upgrade-compatible') {
-          // 绑定版本程序缺失时回退预装版本，查询与安装使用同一有效版本
+          // 绑定版本程序缺失时回退预装版本，使查询与安装使用同一有效版本
           const effectiveVer = hasDshProgram(meta.dshVersion) ? meta.dshVersion : presetVersion();
           const candidate = await findCompatiblePluginVersion(name, effectiveVer);
           if (!candidate) { failed.push({ name, reason: '未找到兼容当前 DSH 版本的插件版本' }); continue; }
@@ -1069,7 +1066,7 @@ export const pluginBatchFlow = (envId: string, action: 'enable' | 'disable' | 'u
 
 export const pluginSafeModeFlow = (envId: string, mode: 'disable' | 'restore'): { ok: boolean; count: number } => {
   getMetaOrThrow(envId);
-  // 环境正在执行后台任务时禁止修改 profile bundles
+  // 环境执行后台任务时禁止修改 profile bundles
   if (lockedEnvIds().includes(envId)) {
     throw new HttpError(409, '该环境正在执行后台任务，请等待完成后再操作');
   }
@@ -1109,7 +1106,7 @@ export const pluginSafeModeFlow = (envId: string, mode: 'disable' | 'restore'): 
   }
   const beforeSet = new Set(cur);
   const merged = Array.from(new Set([...saved, ...cur]));
-  // restore 的 count 表示本次恢复相对恢复前新增的启用项数量
+  // restore 的 count 表示本次相对恢复前新增的启用项数量
   const restoredCount = merged.filter((b) => !beforeSet.has(b)).length;
   writeBundles(home, merged);
   fs.rmSync(backupFile, { force: true });

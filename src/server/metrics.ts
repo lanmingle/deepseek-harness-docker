@@ -1,40 +1,28 @@
-// 内存分解统计：读取 Linux /proc 按 PPID 进程树归类管理服务、DSH 主进程、插件、终端与其它进程
+// 内存分解统计：在 Linux 下读取 /proc，按 PPID 进程树归类管理服务、DSH 主进程、插件、终端与其他进程
 import fs from 'node:fs';
 
 import { getDshStatus } from './dsh';
 import { getTerminalPtyPids } from './terminal';
 
-// 单个进程的内存明细记录
 export interface MemoryProcessItem {
-  /** 进程号 */
   pid: number;
-  /** 进程归属分类 */
   kind: 'management' | 'dsh-main' | 'plugin' | 'terminal' | 'other';
-  /** 可读来源标签（含插件名或进程用途） */
   label: string;
-  /** 常驻内存占用字节数 */
   rssBytes: number;
 }
 
-// 容器内存分解汇总结构
 export interface MemoryBreakdown {
-  /** 管理服务进程常驻内存字节数 */
   managementRss: number;
   /** 管理服务 V8 堆已用内存字节数 */
   managementHeap: number;
-  /** DSH 主进程常驻内存字节数 */
   dshMainRss: number;
   /** 插件派生 sidecar 与子进程合计常驻内存字节数 */
   pluginTotalRss: number;
-  /** Web 终端 bash 会话合计常驻内存字节数 */
   terminalTotalRss: number;
-  /** 其余辅助进程合计常驻内存字节数 */
   otherTotalRss: number;
-  /** 容器内全部可见进程常驻内存（RSS）总和，共享内存页会被重复计数 */
+  /** 容器内全部可见进程 RSS 总和，共享内存页会被重复计数 */
   totalRss: number;
-  /** 按常驻内存从大到小排列的主要进程明细 */
   topProcesses: MemoryProcessItem[];
-  /** 采样时间戳（毫秒） */
   updatedAt: number;
 }
 
@@ -48,7 +36,7 @@ const readRssBytes = (pid: number): number => {
   }
 };
 
-// 读取 /proc/<pid>/stat 的父进程号：进程名可能含空格与括号，需从最后一个 ')' 之后切分
+// 读取 /proc/<pid>/stat 中的 PPID：进程名可能含空格和括号，需从最后一个 ')' 后切分
 const readPpid = (pid: number): number | null => {
   try {
     const raw = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
@@ -152,7 +140,7 @@ export const getMemoryBreakdown = (): MemoryBreakdown => {
   try {
     pids = fs.readdirSync('/proc').filter((n) => /^\d+$/.test(n));
   } catch {
-    // 非 Linux 环境（如开发态 Windows）无 /proc 时回退到本进程统计
+    // 无 /proc（如 Windows 开发态）时回退到仅统计当前进程
     return {
       managementRss: mem.rss,
       managementHeap: mem.heapUsed,
@@ -166,7 +154,7 @@ export const getMemoryBreakdown = (): MemoryBreakdown => {
     };
   }
 
-  // 先构建完整 PPID 进程树，再结合 DSH 主进程与 PTY 根 PID 归类各自后代
+  // 先构建完整 PPID 进程树，再分别收集 DSH 主进程与 PTY 根 PID 的后代用于归类
   const children = new Map<number, number[]>();
   for (const p of pids) {
     const pid = Number(p);

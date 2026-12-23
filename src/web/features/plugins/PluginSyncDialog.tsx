@@ -1,4 +1,4 @@
-// 跨环境插件清单同步弹窗：先预览变更，参数变化需重新预览后才能执行合并或完全一致同步
+// 跨环境插件同步弹窗：先预览变更，参数变化后必须重新预览才能执行合并或完全同步
 import { useEffect, useState } from 'react';
 
 import { request } from '@/shared/api/client';
@@ -42,7 +42,7 @@ export function PluginSyncDialog(props: PluginSyncDialogProps) {
   const [submitting, setSubmitting] = useState(false);
   const openTask = useTaskStore((s) => s.openTask);
 
-  // 每次打开（或切换来源环境）都重置参数与预览结果，避免沿用旧预览执行新参数
+  // 每次打开或切换来源环境时重置参数与预览，避免用旧预览结果执行新参数
   useEffect(() => {
     setTargetEnvId('');
     setMode('merge');
@@ -59,6 +59,7 @@ export function PluginSyncDialog(props: PluginSyncDialogProps) {
   const others = envs.filter((e) => e.id !== sourceEnv.id);
   const effectiveTarget = others.some((o) => o.id === targetEnvId) ? targetEnvId : (others[0]?.id || '');
   const currentKey = `${sourceEnv.id}|${effectiveTarget}|${mode}|${onIncompat}`;
+  // 预览结果与当前参数键绑定，任一参数变化都会使预览过期
   const previewStale = plan === null || previewKey !== currentKey;
 
   const handlePreview = async (): Promise<void> => {

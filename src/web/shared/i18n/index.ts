@@ -1,6 +1,6 @@
-// 固定中文界面文案字典与查询 Hook（本系统仅提供中文界面）
+// 固定中文界面文案字典与无订阅的文案查询 Hook
 
-// 中文界面字典表
+// 中文界面文案表，键名供组件通过 t() 引用
 export const MESSAGES: Record<string, string> = {
   appName: 'DSH 管理后台',
   loginTitle: '登录管理后台',
@@ -40,10 +40,10 @@ export const MESSAGES: Record<string, string> = {
   exempted: '已豁免',
 };
 
-// 按字典键取中文文案，缺键时回退键名避免界面白屏
+// 缺少键时回退键名，避免界面渲染空白
 const t = (key: string): string => MESSAGES[key] || key;
 
-// 固定语言常量对象，保证 useI18n() 每次返回同一引用且无 store 订阅
+// 固定语言与查询函数的常量对象，保证 useI18n() 每次返回同一引用且不触发订阅
 const I18N = { lang: 'zh' as const, t };
 
 export const useI18n = () => I18N;

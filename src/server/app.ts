@@ -1,4 +1,4 @@
-// 管理后台 HTTP 接口：注册全部 /__admin/api 路由、鉴权中间件与 SPA 回退
+// 管理后台 HTTP 接口（Hono）：注册 /__admin/api 路由、会话鉴权中间件、请求体限额、错误处理与 SPA 回退
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -32,9 +32,8 @@ import { envHome } from './versions';
  * @returns 单页应用入口 HTML 文本
  */
 const readHtmlFile = (): string => {
-  // 管理后台所有非 API 路由共用同一份 SPA 入口
   const file = path.join(paths.publicDir, 'index.html');
-  // 构建产物缺失时给出可读提示，避免直接返回空白响应
+  // 构建产物缺失时返回可读提示页，避免空白响应
   if (!fs.existsSync(file)) {
     return '<!doctype html><html><body style="font-family:sans-serif;padding:40px">SPA 入口 index.html 未找到</body></html>';
   }
@@ -49,7 +48,7 @@ const createBodyLimit = (maxSize: number, message: string): MiddlewareHandler =>
 
 export const createAdminApp = () => {
   const app = new Hono();
-  // 请求体上限统一在此分发：上传走 64MB，大 JSON 写接口预留转义空间，其余接口 1MB
+  // 请求体上限统一在此分发：上传 64MB，大 JSON 写接口 32MB，其余接口 1MB
   const jsonLimit = createBodyLimit(1024 * 1024, '请求体超过 1MB 限制');
   const largeJsonLimit = createBodyLimit(32 * 1024 * 1024, '请求体超过 32MB 限制');
   const uploadLimit = createBodyLimit(64 * 1024 * 1024, '上传内容超过 64MB 限制');
@@ -91,14 +90,14 @@ export const createAdminApp = () => {
     if (!(await checkPassword(password))) {
       return c.json({ ok: false, error: '密码错误' }, 401);
     }
-    // 会话令牌只通过 HttpOnly Cookie 下发，Secure 位由转发协议决定
+    // 会话令牌仅通过 HttpOnly Cookie 下发，Secure 位由转发协议决定
     const token = createSession();
     c.header('Set-Cookie', buildSessionCookieForProto(token, c.req.header('x-forwarded-proto')));
     return c.json({ ok: true });
   });
 
   app.get('/__admin/login', (c) => {
-    // 返回 SPA 入口由前端路由渲染登录页
+    // 登录页由前端路由渲染，后端只返回 SPA 入口
     c.header('Cache-Control', 'no-store');
     return c.html(readHtmlFile());
   });
@@ -165,7 +164,7 @@ export const createAdminApp = () => {
       toolchains: getToolchains(),
       envInfo: getHostEnvironmentSummary(),
       tasks: listTasks().slice(0, 15),
-      dshAutoStart: process.env.DSH_AUTO_START !== 'false',
+      dshAutoStart: process.env.DSH_AUTO_START === 'true',
     });
   });
 
@@ -181,7 +180,7 @@ export const createAdminApp = () => {
   });
 
   app.post('/__admin/api/toolchains/refresh', (c) => {
-    // 触发单飞探测后立即返回 loading 快照，结果由 toolchains SSE 广播
+    // 触发单飞探测后立即返回当前 loading 快照，结果由 toolchains SSE 广播
     void collectToolchains();
     return c.json({ ok: true, toolchains: getToolchains() });
   });
@@ -446,7 +445,6 @@ export const createAdminApp = () => {
   app.get('/__admin/api/storage/overview', async (c) => c.json({ ok: true, ...(await getStorageOverview(c.req.query('force') === '1')) }));
   app.post('/__admin/api/storage/clean', async (c) => {
     const b = await readBody(c);
-    // 匹配分支判断条件：String(b.kind || '')) {
     switch (String(b.kind || '')) {
       case 'log': clearDshLogFile(); return c.json({ ok: true });
       case 'plugin-logs': return c.json({ ok: true, ...cleanPluginManagerLogs(typeof b.envId === 'string' ? b.envId : undefined) });
@@ -611,7 +609,7 @@ export const createAdminApp = () => {
     }
     const written: string[] = [];
     const failed: { filename: string; error: string }[] = [];
-    // 逐个文件落盘并及时释放 Buffer，避免多文件同时驻留内存
+    // 逐个文件写入并及时释放 Buffer，避免多文件同时驻留内存
     for (const f of fileItems) {
       const filename = f.name || 'upload.bin';
       try {

@@ -1,4 +1,4 @@
-// 独立「终端命令」菜单页：管理多个 PTY 终端会话标签，离开页面后保留标签与会话并在返回时自动恢复
+// 终端命令页：管理多个 PTY 会话标签，离开页面后保留标签与会话并在返回时自动恢复
 import { useEffect, useRef, useState } from 'react';
 
 import { useLocation, useNavigate } from 'react-router';
@@ -12,15 +12,10 @@ import { type TerminalTab, useTerminalStore } from '@/stores/terminalStore';
 
 import { TerminalView } from './TerminalView';
 
-/** 生成新的终端标签唯一键。
- * @returns 标签唯一键
- */
+/** 生成终端标签唯一键。 */
 const createTabKey = (): string => `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
-/** 按现有标签标题中的最大编号递增生成新标题，避免删除中间标签后重名。
- * @param tabs 当前标签列表
- * @returns 新的标签标题
- */
+/** 取现有「终端 N」标题的最大编号并加一，避免删除中间标签后重名。 */
 const nextTerminalTitle = (tabs: TerminalTab[]): string => {
   let max = 0;
   for (const tab of tabs) {
@@ -35,8 +30,6 @@ const nextTerminalTitle = (tabs: TerminalTab[]): string => {
   return `终端 ${max + 1}`;
 };
 
-/** 渲染终端命令页面对应的 React 界面组件。
- */
 export function TerminalPage() {
   const tabs = useTerminalStore((s) => s.tabs);
   const activeKey = useTerminalStore((s) => s.activeKey);
@@ -51,7 +44,7 @@ export function TerminalPage() {
   const consumedStateRef = useRef<unknown>(null);
 
   useEffect(() => {
-    // 读取 store 最新状态，防止 StrictMode 双执行时用旧闭包覆盖新建的路由标签
+    // 直接从 store 读取最新状态，避免 StrictMode 双执行时用旧闭包覆盖新建的路由标签
     const current = useTerminalStore.getState();
     if (current.tabs.length === 0) {
       const key = createTabKey();
@@ -59,14 +52,14 @@ export function TerminalPage() {
       setActiveKey(key);
       return;
     }
-    // 激活标签失效时回退到第一个标签
+    // 激活标签不存在时回退到第一个标签
     if (!current.tabs.some((t) => t.key === current.activeKey)) {
       setActiveKey(current.tabs[0].key);
     }
   }, [tabs, activeKey, setTabs, setActiveKey]);
 
   useEffect(() => {
-    // 消费文件管理器通过路由 state 传来的一次性目录参数，新建标签后清除 state
+    // 消费文件管理页经路由 state 传入的一次性目录参数，建好标签后清除 state
     const rawState: unknown = location.state;
     if (rawState === null || rawState === undefined) {
       consumedStateRef.current = null;
@@ -88,18 +81,13 @@ export function TerminalPage() {
     navigate(ROUTES.terminal, { replace: true, state: null });
   }, [location.state, navigate, setTabs, setActiveKey]);
 
-  /** 新建终端标签。
-   */
   const handleNewTab = (): void => {
     const key = createTabKey();
     setTabs((prev) => [...prev, { key, sessionId: null, cwd: '/work', title: nextTerminalTitle(prev), nonce: 0 }]);
     setActiveKey(key);
   };
 
-  /** 关闭终端标签并在确认后通过后端接口终止对应会话。
-   * @param tab 终端标签对象
-   * @returns 确认并关闭完成后的异步结果
-   */
+  /** 确认后关闭标签并调用 REST 接口立即终止已建立的 PTY 会话；最后一个标签关闭时补建空白终端。 */
   const handleCloseTab = async (tab: TerminalTab): Promise<void> => {
     if (closingKey) {
       return;
@@ -114,7 +102,7 @@ export function TerminalPage() {
       if (!ok) {
         return;
       }
-      // 会话已建立时调用受鉴权的 REST 接口立即终止对应 PTY
+      // 已建立会话时通过受鉴权的 REST 接口立即终止对应 PTY
       if (tab.sessionId) {
         try {
           const r = await request<{ ok?: boolean }>('/terminal/kill', { method: 'POST', body: { id: tab.sessionId } });
@@ -128,7 +116,7 @@ export function TerminalPage() {
       const current = useTerminalStore.getState();
       const next = current.tabs.filter((t) => t.key !== tab.key);
       if (!next.length) {
-        // 最后一个标签关闭后自动保留一个空白终端
+        // 关闭最后一个标签时自动补建一个空白终端
         const freshKey = createTabKey();
         setTabs([{ key: freshKey, sessionId: null, cwd: '/work', title: '终端 1', nonce: 0 }]);
         setActiveKey(freshKey);
@@ -143,8 +131,7 @@ export function TerminalPage() {
     }
   };
 
-  /** 重新连接当前激活的终端标签。
-   */
+  /** 递增 nonce 触发当前标签的终端视图重挂载，并按已保存会话 ID 重连。 */
   const handleReconnect = (): void => {
     if (!activeKey) {
       showToast('当前没有可重连的终端标签', 'error');

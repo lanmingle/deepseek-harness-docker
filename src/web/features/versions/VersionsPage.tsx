@@ -1,4 +1,4 @@
-// 版本管理独立菜单页：管理 /usr/local/opt/dsh 下的 DSH 程序版本库（安装、查询、删除、清理未引用）
+// 版本管理页：管理 /usr/local/opt/dsh 下的 DSH 程序版本（安装、查询、删除与清理未引用）
 import { useCallback, useEffect, useState } from 'react';
 
 import { request } from '@/shared/api/client';
@@ -57,7 +57,7 @@ export function VersionsPage() {
       }
     } catch (e: unknown) {
       const message = e instanceof Error ? e.message : String(e);
-      // 请求失败也写入错误状态，供页面渲染错误行与重试入口
+      // 请求失败也写入错误状态，供页面展示错误行与重试入口
       setRemote((prev) => ({
         distTags: prev?.distTags ?? null,
         versions: prev?.versions ?? [],
@@ -71,10 +71,10 @@ export function VersionsPage() {
     }
   }, []);
 
-  // 首次进入页面默认加载远端版本（优先使用数据卷缓存，不重复请求远端）
+  // 首次进入优先读取数据卷缓存的远端版本，不强制刷新远端
   useEffect(() => { void loadRemote(false, false); }, [loadRemote]);
 
-  // 程序列表刷新后剔除已不存在、已引用或预装的勾选项，避免批量删除携带无效目录
+  // 程序列表变化后剔除已不存在、被引用或预装的勾选项，避免批量删除携带无效目录
   useEffect(() => {
     setSelected((prev) => {
       const next = prev.filter((name) => items.some((p) => p.dirName === name && p.usedByCount === 0 && !p.isPreset));
@@ -93,7 +93,7 @@ export function VersionsPage() {
   const allSelected = selectable.length > 0 && selectable.every((p) => selected.includes(p.dirName));
   const someSelected = selectable.some((p) => selected.includes(p.dirName));
 
-  // 合并已安装目录、远端标签与远端版本并按 value 去重，避免 datalist option key 冲突
+  // 合并已安装目录、远端标签与远端版本并按 value 去重，避免 datalist 选项 key 冲突
   const dlOptions = new Map<string, string>();
   items.forEach((p) => dlOptions.set(p.dirName, '已安装'));
   const distTags = remote?.distTags || null;

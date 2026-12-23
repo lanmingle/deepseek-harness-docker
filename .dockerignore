@@ -1,8 +1,15 @@
 .git
+.gitignore
+.dockerignore
 node_modules
 dist
+coverage
 *.log
 *.err
 .env
 .env.*
 !.env.example
+README.md
+AGENTS.md
+docker-compose.yml
+.DS_Store

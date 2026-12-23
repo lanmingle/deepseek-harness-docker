@@ -1,4 +1,4 @@
-// 设置-常规设置子页：npm 源查看/修改/默认恢复/连通测试与公开路径前缀管理
+// 设置-常规设置子页：npm 源查看与修改、默认恢复、连通测试，以及公开路径前缀管理
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import { request } from '@/shared/api/client';
@@ -49,7 +49,7 @@ export function GeneralSettingsPage() {
         if (cancelled) {
           return;
         }
-        // 输入框以已保存值为准（saved 为 null 保持空），用户已开始编辑时不被晚到的响应覆盖
+        // 输入框以已保存值为准（saved 为 null 时留空），用户已编辑时不被晚到的响应覆盖
         if (!registryEditedRef.current) {
           setRegistry(r.registry.saved || '');
         }
@@ -174,6 +174,7 @@ export function GeneralSettingsPage() {
   };
 
   const handlePrefixKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
+    // 输入法组合态按回车只确认候选词，不提交前缀
     if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
       event.preventDefault();
       void handleAddPrefix();

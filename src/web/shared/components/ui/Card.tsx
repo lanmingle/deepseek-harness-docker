@@ -1,4 +1,4 @@
-// 面板卡片容器组件：提供统一标题栏与内容内边距布局
+// 面板卡片容器组件：统一标题栏、右侧操作区与内容内边距
 import type { ReactNode } from 'react';
 
 import { tv } from 'tailwind-variants';
@@ -8,13 +8,9 @@ const cardStyles = tv({
 });
 
 interface CardProps {
-  // 卡片标题（可选）
   title?: string;
-  // 标题栏右侧操作区插槽
   actions?: ReactNode;
-  // 卡片正文子节点
   children: ReactNode;
-  // 外部追加类名
   className?: string;
 }
 

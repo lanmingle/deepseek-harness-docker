@@ -1,4 +1,4 @@
-// 被测对象：docs/接口说明.md 中全部 curl 示例与 src/server/app.ts 路由及请求体字段契约的一致性
+// 被测对象：docs/接口说明.md 中全部 curl 示例与 src/server/app.ts、index.ts 路由及请求体最小字段契约的一致性
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -293,7 +293,7 @@ const collectRouteTable = (): RouteEntry[] => {
     }
     table.push({ method: String(route.method).toUpperCase(), path: route.path });
   }
-  // index.ts 在 Hono 之外直接处理的 SSE 与流式下载接口
+  // index.ts 绕过 Hono 直接处理的 SSE 与流式下载接口
   table.push({ method: 'GET', path: '/__admin/api/events' });
   table.push({ method: 'GET', path: '/__admin/api/files/download' });
   table.push({ method: 'GET', path: '/__admin/api/storage/download-log' });

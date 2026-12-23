@@ -1,4 +1,4 @@
-// 插件管理：封装官方 CLI 安装卸载、启用开关、兼容性判定、版本豁免与补丁合并
+// 插件管理：封装 DSH 官方 CLI 安装卸载、启用开关、兼容性判定、版本豁免、构建脚本审批与跨版本策略
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -32,8 +32,7 @@ export const getBundles = (m: ProfileManifest): string[] => {
   return Array.isArray(b) ? b.filter((x): x is string => typeof x === 'string') : [];
 };
 
-/** 读取环境 profile 的 package.json。
- * 文件不存在返回 null；文件存在但读取或 JSON 解析失败时抛出 400，绝不返回空 dependencies 覆盖原清单。
+/** 读取环境 profile 的 package.json；文件不存在返回 null，读取或解析失败抛 400，避免空清单覆盖原内容。
  * @param home 环境目录
  * @returns 解析后的清单对象或 null
  */
@@ -102,7 +101,7 @@ const isBoxedRawLine = (line: string): boolean => {
   return /[│┃]/.test(line) || /^\s*\|.*\|\s*$/.test(line);
 };
 
-/** 规范化 Ignored build scripts 输出中的单个候选包名，剥离引号、句尾标点与附带说明。
+/** 规范化 Ignored build scripts 输出中的候选包名，剥离引号、句尾标点与附带说明。
  * @param raw 原始片段
  * @returns 规范化后的包名或 null
  */
@@ -131,7 +130,7 @@ const trimInstructionTail = (segment: string): string => {
 
 /** 分析插件安装输出，识别版本不兼容与待审批构建脚本。
  * @param output CLI 输出文本
- * @returns 分析结果，kind 为 incompatible-version、pending-builds 或 other
+ * @returns 分析结果对象，kind 为 incompatible-version、pending-builds 或 other
  */
 export const analyzePluginError = (output: string): { kind: string; pendingBuilds?: string[] } => {
   const text = output || '';
@@ -300,7 +299,7 @@ interface OfficialMeta {
   protectedPlugins: string[];
 }
 
-// 仅缓存成功解析结果，失败兜底结果不长期缓存以便程序目录恢复后可重试
+// 仅缓存成功解析结果，失败兜底不长期缓存，程序目录恢复后可重试
 const officialCache = new Map<string, Promise<OfficialMeta>>();
 
 const pickExportEntry = (exportsField: unknown): string | null => {
@@ -438,11 +437,8 @@ const loadOfficialMeta = async (dshVersion: string): Promise<OfficialMeta> => {
   }
 };
 
-/** 已安装包 package.json 中的业务字段结构 */
 interface PackageJsonInfo extends PkgMetaLike {
-  /** 包版本号 */
   version?: string;
-  /** 包简介 */
   description?: string;
 }
 
@@ -463,33 +459,19 @@ const resolveOptionalVersion = (dshVersion: string, name: string): string => {
   return readPkgJsonAt(direct)?.version || '内置';
 };
 
-/** 插件列表条目信息 */
 interface PluginListItem {
-  /** 包名 */
   name: string;
-  /** 当前版本号 */
   version: string;
-  /** 版本范围声明 */
   spec?: string;
-  /** 是否启用 */
   enabled: boolean;
-  /** 插件来源分类 */
   kind: string;
-  /** 兼容性状态 */
   compat?: CompatStatus | string;
-  /** 兼容性要求文本 */
   requirement?: string;
-  /** 是否包含 bundle 配置 */
   hasBundle?: boolean;
-  /** 是否受保护不可卸载 */
   protected: boolean;
-  /** 豁免版本列表 */
   exemptions?: string[];
-  /** 该包全部豁免记录 */
   allExemptionsForPackage?: { key: string; versions: string[] }[];
-  /** 是否有待审批构建脚本提示 */
   hasPendingBuildsHint?: boolean;
-  /** 包简介 */
   description?: string;
   /** 依赖目录缺失或 package.json 损坏时标记，供前端提示 */
   missing?: boolean;
@@ -509,7 +491,7 @@ export const listPluginsForHome = async (home: string, dshVersion: string) => {
   for (const [name, spec] of Object.entries(deps)) {
     const pj = readPkgJsonAt(path.join(profileDirOf(home), 'node_modules', name, 'package.json'));
     const isBundle = Boolean(pj?.dsh?.bundle || pj?.dsh?.bundlePatch);
-    // 正常读取到 package.json 时才按 bundle/client 过滤普通依赖；缺失项必须展示以便排查与卸载
+    // 正常读到 package.json 时才按 bundle/client 过滤普通依赖；缺失项必须展示以便排查与卸载
     if (pj && !bundles.includes(name) && !isBundle && !pj.dsh?.client) {
       continue;
     }
@@ -601,7 +583,7 @@ const runOfficialCli = async (params: RunOfficialCliOptions): Promise<{ code: nu
     },
     onLine: (l) => {
       lines.push(l);
-      // 仅保留尾部输出，避免长时间安装任务的日志数组无限膨胀占用内存
+      // 仅保留尾部输出，避免长时间安装任务日志数组无限膨胀占用内存
       if (lines.length > 4000) {
         lines.splice(0, lines.length - 3000);
       }
@@ -610,7 +592,7 @@ const runOfficialCli = async (params: RunOfficialCliOptions): Promise<{ code: nu
   return { code, output: lines.join('\n') };
 };
 
-/** 读取指定文件列表的快照；仅 ENOENT 记为不存在，其它读取异常直接抛出中止操作。
+/** 读取指定文件的快照：仅 ENOENT 记为不存在，其他读取异常直接抛出中止操作。
  * @param files 文件绝对路径列表
  * @returns 文件路径到文本内容的映射（不存在为 null）
  */
@@ -630,7 +612,7 @@ export const snapshotFiles = (files: string[]): Map<string, string | null> => {
   return map;
 };
 
-/** 按快照原子恢复文件（同目录临时文件 + renameSync），并汇总所有失败项。
+/** 按快照原子恢复文件：同目录临时文件写入后 renameSync，并汇总所有失败项。
  * @param snap snapshotFiles 生成的快照映射
  * @returns 恢复失败说明列表，空数组表示全部成功
  */
@@ -692,6 +674,7 @@ interface InstallPluginOnHomeOptions {
   opts?: { saveExact?: boolean };
 }
 
+/** 通过官方 CLI 在环境 profile 安装插件：先快照关键文件，失败或取消时整体回滚并返回结构化结果。 */
 export const installPluginOnHome = async (params: InstallPluginOnHomeOptions): Promise<InstallOutcome> => {
   const { home, dshVersion, spec, task, opts = {} } = params;
   const cleanSpec = String(spec || '').trim();
@@ -703,7 +686,7 @@ export const installPluginOnHome = async (params: InstallPluginOnHomeOptions): P
   const lockFile = path.join(profileDirOf(home), 'pnpm-lock.yaml');
   const wsFile = path.join(profileDirOf(home), 'pnpm-workspace.yaml');
   const beforeFiles = [pkgJsonFile, lockFile, wsFile];
-  // 清单损坏时 readManifest 抛出 400，拒绝在坏清单上继续安装覆盖
+  // 清单损坏时 readManifest 抛出 400，绝不在坏清单上继续安装覆盖
   const beforeM = readManifest(home) || { dependencies: {} };
   const beforeDeps = new Set(Object.keys(beforeM.dependencies || {}));
   let snap: Map<string, string | null>;
@@ -729,7 +712,7 @@ export const installPluginOnHome = async (params: InstallPluginOnHomeOptions): P
     }
     return { ok: false, code: 'cli-error', error: `${reason}${rollbackNote}`, outputTail: reason };
   }
-  // 子进程已结束退出后再按任务状态统一回滚，不在取消钩子里执行文件恢复
+  // 子进程退出后再按任务状态统一回滚，不在取消钩子里执行文件恢复
   if (task.status === 'cancelled') {
     const rollbackNote = rollbackSnapshotForTask({ snap, task, logPrefix: '[manager] 安装已取消，已回滚 profile 快照' });
     return { ok: false, code: 'cancelled', error: `任务已取消${rollbackNote}` };
@@ -780,13 +763,13 @@ interface RemoveRecoveryParams {
 }
 
 interface RemoveRecoveryResult {
-  /** 依赖是否已经不存在（视为卸载成功） */
+  /** 依赖是否已不存在（视为卸载成功） */
   removed: boolean;
   /** 回滚异常说明，成功恢复时为空串 */
   reasonSuffix: string;
 }
 
-/** 卸载失败或取消后的统一恢复：依赖仍在时回滚快照，快照回滚失败则尽量恢复 bundles 启用记录。
+/** 卸载失败或取消后的统一恢复：依赖仍在时回滚快照，回滚失败再尽量恢复 bundles 启用记录。
  * @param params 恢复所需上下文
  * @returns 是否已移除以及回滚异常说明
  */
@@ -829,7 +812,7 @@ const recoverFailedRemove = (params: RemoveRecoveryParams): RemoveRecoveryResult
   return { removed: false, reasonSuffix: '' };
 };
 
-// 任务状态在 await 期间可能被取消，用辅助函数读取避免 TS 控制流窄化误判
+// task 状态在 await 期间可能被取消，借辅助函数读取避免 TS 控制流窄化误判
 const isTaskCancelled = (task: { status: string }): boolean => task.status === 'cancelled';
 
 export const removePluginsOnHome = async (params: RemovePluginsOnHomeOptions): Promise<{ succeeded: string[]; failed: { name: string; reason: string }[] }> => {
@@ -865,7 +848,7 @@ export const removePluginsOnHome = async (params: RemovePluginsOnHomeOptions): P
       const depExists = Boolean(mBefore?.dependencies && Object.prototype.hasOwnProperty.call(mBefore.dependencies, name));
       if (!depExists) {
         if (wasEnabled && mBefore) {
-          // 依赖已不存在但 bundles 仍有残留引用，仅清理启用记录
+          // 依赖已不存在但 bundles 仍有残留引用时仅清理启用记录
           writeBundles(home, cur.filter((b) => b !== name));
           succeeded.push(name);
         } else {
@@ -955,13 +938,12 @@ export interface ToggleBundlesResult {
 interface SetToggleBundlesParams {
   home: string;
   changes: { name: string; enabled: boolean; kind?: string }[];
-  /** 服务端受保护核心包名 */
   protectedNames?: string[];
   /** 可启用的合法插件包名集合（不传时按环境依赖与现有 bundles 判定） */
   availableNames?: string[];
 }
 
-/** 批量启用/停用 profile bundles。
+/** 批量更新 profile bundles：校验受保护核心与可启用集合，返回被拒绝的包名及原因。
  * @param params 开关变更与校验上下文
  * @returns 被拒绝的包名列表及对应原因
  */
@@ -1068,7 +1050,7 @@ export const approveBuildScripts = (home: string, keys: string[]): void => {
   fs.renameSync(tmp, file);
 };
 
-/** 返回指定 DSH 版本受保护的核心 bundle 包名列表，供服务端禁用保护校验使用。
+/** 返回指定 DSH 版本受保护的核心 bundle 包名（含内置兜底），供禁用保护校验使用。
  * @param dshVersion 目标 DSH 版本号
  * @returns 受保护包名列表
  */
@@ -1085,6 +1067,7 @@ interface ApplyStrategyOnHomeOptions {
   exemptSpecs?: string[];
 }
 
+/** 按策略处理不兼容插件：keep 保留、exempt 写入版本豁免、replace 尝试换兼容版本，必要时移出 bundles 禁用。 */
 export const applyStrategyOnHome = async (params: ApplyStrategyOnHomeOptions): Promise<{ replaced: { name: string; from: string; to: string }[]; disabled: string[]; exempted: string[] }> => {
   const { home, targetDshVersion, strategy, task, exemptSpecs } = params;
   const report = { replaced: [] as { name: string; from: string; to: string }[], disabled: [] as string[], exempted: [] as string[] };

@@ -1,4 +1,4 @@
-// 管理后端 API 端点的类型化接口封装函数集合
+// 任务与插件安装等管理接口的类型化请求函数
 import type { TaskInfo } from '@/shared/types';
 
 import { request } from './client';

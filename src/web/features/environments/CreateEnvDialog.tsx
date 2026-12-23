@@ -1,4 +1,4 @@
-// 新建/克隆/派生环境弹窗组件
+// 新建与克隆运行环境弹窗：选择版本、数据来源、工作目录、插件策略并支持预检
 import { useEffect, useRef, useState } from 'react';
 
 import { request } from '@/shared/api/client';
@@ -66,7 +66,7 @@ export function CreateEnvDialog(props: CreateEnvDialogProps) {
     setSubmitting(false);
   }, [open, cloneFromId, envs, presetVersion]);
 
-  // 弹窗已打开时，晚到的环境列表或预置版本只补齐仍为空白的字段
+  // 弹窗已打开时，晚到的环境列表或预置版本只补齐仍为空的字段，不覆盖用户输入
   useEffect(() => {
     if (!open) {
       return;

@@ -1,40 +1,24 @@
-// 放大编辑弹窗组件：纯受控展示，与内嵌编辑器共享父层同一份草稿与保存逻辑
+// 放大编辑弹窗：纯受控展示，与内嵌编辑器共享父层同一份草稿与保存逻辑
 import { Button } from '@/shared/components/ui/Button';
 import { Textarea } from '@/shared/components/ui/Input';
 import { Modal } from '@/shared/components/ui/Modal';
 
+/** 放大编辑弹窗属性；内容与保存状态由父层持有，取消仅关闭弹窗并保留草稿。 */
 export interface TextFileDialogProps {
-  /** 弹窗是否打开 */
   open: boolean;
-  /** 当前草稿对应的文件绝对路径 */
   filePath: string;
-  /** 当前草稿内容 */
   content: string;
-  /** 是否正在读取文件内容 */
   loading?: boolean;
-  /** 读取失败的中文错误信息 */
   loadError?: string;
-  /** 草稿是否存在未保存修改 */
   dirty?: boolean;
-  /** 是否正在保存 */
   saving: boolean;
-  /** 文件是否受保护（只读展示，不可修改） */
   readOnly?: boolean;
-  /** 内容变更回调。
-   * @param content 新的文本内容
-   */
   onChange: (content: string) => void;
-  /** 保存回调 */
   onSave: () => void;
-  /** 读取失败后重试回调 */
   onRetry?: () => void;
-  /** 关闭弹窗回调 */
   onClose: () => void;
 }
 
-/** 渲染放大编辑弹窗 TextFileDialog 组件。
- * @param props 组件 Props 属性对象
- */
 export function TextFileDialog(props: TextFileDialogProps) {
   const { open, filePath, content, loading = false, loadError = '', dirty = true, saving, readOnly = false, onChange, onSave, onRetry, onClose } = props;
   const saveDisabled = loading || Boolean(loadError) || saving || readOnly || !dirty;

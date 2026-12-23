@@ -1,4 +1,4 @@
-// 后台整体布局：左侧四字对齐一级菜单（系统设置子菜单默认收起）与右侧内容区
+// 后台整体布局：左侧四字一级菜单（系统设置子菜单默认收起）与右侧内容区
 import { useEffect, useState } from 'react';
 
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
@@ -28,9 +28,7 @@ const navLinkStyles = tv({
 });
 
 interface MenuItem {
-  /** 路由路径 */
   to: string;
-  /** 文案字典键名 */
   key: string;
 }
 
@@ -52,8 +50,6 @@ const SUB_SETTINGS: MenuItem[] = [
   { to: ROUTES.settingsAccount, key: 'settingsAccount' },
 ];
 
-/** 渲染后台整体布局 AppLayout 组件。
- */
 export function AppLayout() {
   const status = useSystemStore((s) => s.status);
   const fetchState = useSystemStore((s) => s.fetchState);
@@ -66,7 +62,7 @@ export function AppLayout() {
 
   useEffect(() => {
     void fetchState();
-    // 兜底轮询降为 6 秒一次（实时更新主要由 SSE 事件驱动，减少空转请求）
+    // 实时状态主要由 SSE 事件触发刷新，6 秒轮询仅作为兜底
     const interval = setInterval(() => { void fetchState(); }, 6000);
     const es = new EventSource('/__admin/api/events');
     es.addEventListener('dsh-status', () => { void fetchState(); });
@@ -78,7 +74,7 @@ export function AppLayout() {
           notifyTasksChanged();
         }
       } catch {
-        // 忽略非 JSON 格式的任务广播
+        // 忽略无法解析为 JSON 的任务广播
       }
     });
     return () => { clearInterval(interval); es.close(); };
@@ -102,7 +98,7 @@ export function AppLayout() {
     try {
       await request('/auth/logout', { method: 'POST' });
     } catch {
-      // 会话已失效时忽略登出接口错误，仍然回到登录页
+      // 会话可能已失效，忽略登出接口异常并照常返回登录页
     } finally {
       navigate(ROUTES.login, { replace: true });
     }

@@ -1,4 +1,4 @@
-// 全局 Toast 通知与 Promise 确认弹窗的 zustand store
+// 全局 Toast 提示与 Promise 确认弹窗状态 store
 import { create } from 'zustand';
 
 interface ToastItem {
@@ -7,6 +7,7 @@ interface ToastItem {
   tone: 'info' | 'success' | 'error';
 }
 
+/** 确认弹窗文案与危险样式选项。 */
 export interface ConfirmOptions {
   title: string;
   message: string;
@@ -43,7 +44,7 @@ export const useFeedbackStore = create<FeedbackStore>()((set, get) => ({
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((item) => item.id !== id) })),
   askConfirm: (options) => new Promise<boolean>((resolve) => {
     const previous = get().confirm;
-    // 新确认框覆盖旧确认框前先让旧 Promise 以取消结束，避免调用方永久悬挂
+    // 覆盖旧确认框前先让其 Promise 以 false 结束，避免前一个调用方永久挂起
     if (previous) {
       previous.resolve(false);
     }

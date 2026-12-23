@@ -1,4 +1,4 @@
-// 被测对象：src/server/tasks.ts 的任务结束幂等、取消钩子注销、任务取消与环境/包缓存互斥锁
+// 被测对象：src/server/tasks.ts 的 finishTask 幂等、取消钩子注销、cancelTask 终态与环境/包缓存互斥锁
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

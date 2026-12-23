@@ -1,4 +1,4 @@
-// 被测对象：src/server/app.ts 的 Hono 管理接口集成行为（鉴权、请求体上限、上传、路由参数校验与跨模块契约）
+// 被测对象：src/server/app.ts 的 Hono 管理接口集成行为（未登录 401、1MB 请求体上限、上传与写文件、路由参数校验与跨模块契约）
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

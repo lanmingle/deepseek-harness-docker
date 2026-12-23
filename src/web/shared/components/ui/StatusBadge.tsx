@@ -1,12 +1,11 @@
-// DSH 运行状态与插件兼容状态徽章映射组件
+// 运行状态与插件兼容状态徽章映射组件
 import { useI18n } from '@/shared/i18n';
 
 import { Badge } from './Badge';
 
+/** 运行状态徽章属性；running 但 HTTP 尚未就绪时按启动中展示。 */
 export interface DshStateBadgeProps {
-  /** DSH 进程运行状态值 */
   state: string;
-  /** HTTP 端口是否已就绪 */
   httpReady?: boolean;
 }
 
@@ -24,8 +23,8 @@ export function DshStateBadge(props: DshStateBadgeProps) {
   return <Badge tone="gray">{t('stopped')}</Badge>;
 }
 
+/** 插件兼容状态徽章属性；未知状态展示为未声明。 */
 export interface CompatBadgeProps {
-  /** 插件兼容性状态值 */
   status: string;
 }
 

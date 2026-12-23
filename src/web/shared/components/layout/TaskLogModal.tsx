@@ -1,4 +1,4 @@
-// 全局后台任务进度弹窗：实时展示日志、支持取消、脚本批准重试与版本豁免重试
+// 全局后台任务详情弹窗：轮询任务与日志，支持取消、批准构建脚本重试与不兼容版本豁免重试
 import { useEffect, useRef, useState, type UIEvent } from 'react';
 
 import { ApiError } from '@/shared/api/client';
@@ -36,7 +36,7 @@ export function TaskLogModal() {
       setLoadError('');
       return;
     }
-    // 切换任务时先清空上一任务的残留结果与错误，再进入轮询
+    // 切换任务时清空上一任务的残留内容与错误，重置日志吸底后再开始轮询
     setTask(null);
     setLogs([]);
     setLoadError('');
@@ -62,7 +62,7 @@ export function TaskLogModal() {
           return;
         }
         if (e instanceof ApiError && e.status === 404) {
-          // 任务记录已不存在或已被清理，停止轮询并展示明确错误
+          // 任务记录已不存在或被清理，停止轮询并展示明确错误
           setLoadError(e.message || '任务记录不存在或已清理');
           return;
         }
@@ -116,7 +116,7 @@ export function TaskLogModal() {
   };
 
   const result = (task?.result || {}) as Record<string, unknown>;
-  // 优先使用任务完成时服务端保存的重试上下文，缺失时回退到本次会话缓存的安装上下文
+  // 优先使用任务结果里由服务端保存的重试上下文，缺失时回退到本次会话缓存的安装上下文
   const taskCtx = (task?.result?.installContext as { envId: string; spec: string; saveExact: boolean } | undefined) || installContext;
   const failedList = Array.isArray(result.failed) ? (result.failed as { name?: string; target?: string; reason: string }[]) : [];
   const strategyReport = result.strategyReport as { replaced?: { name: string; from: string; to: string }[]; disabled?: string[] } | undefined;

@@ -1,11 +1,9 @@
-// 管理后端 HTTP 请求统一封装：处理 JSON 序列化、401 单次跳登录与统一错误对象
+// 管理后端 HTTP 请求封装：JSON 与 multipart 序列化、401 单次跳登录与统一错误对象
 import { API_BASE, ROUTER_BASENAME } from '@/config/constants';
 
-// 业务请求错误类，携带 HTTP 状态码与后端返回的扩展字段
+/** 业务请求错误：携带 HTTP 状态码与后端附加字段（如 pendingBuilds）。 */
 export class ApiError extends Error {
-  // HTTP 状态码
   status: number;
-  // 后端附加字段（如 pendingBuilds 等）
   data?: Record<string, unknown>;
 
   constructor(message: string, status: number, data?: Record<string, unknown>) {
@@ -15,22 +13,23 @@ export class ApiError extends Error {
   }
 }
 
+/** 请求选项；signal 供页面丢弃过期请求。 */
 interface RequestOptions {
-  // HTTP 方法
   method?: string;
-  // JSON 请求体
   body?: unknown;
-  // multipart 表单数据
   form?: FormData;
-  // 中断信号，供页面丢弃过期请求
   signal?: AbortSignal;
 }
 
 // 会话过期跳转登录页的单次标志，避免并发 401 重复跳转
 let redirecting = false;
 
+/**
+ * 发送管理后端请求：未指定 method 且带 body/form 时默认使用 POST；
+ * 除登录与 /auth/me 外，401 时单次跳转登录页并返回永不 settle 的 Promise，阻止调用方重复报错。
+ */
 export const request = async <T = Record<string, unknown>>(path: string, options: RequestOptions = {}): Promise<T> => {
-  // 组装请求头与请求体（multipart 不手工设置 Content-Type 由浏览器带 boundary）
+  // multipart 请求不手工设置 Content-Type，交由浏览器自动生成 boundary
   const headers: Record<string, string> = {};
   const init: RequestInit = {
     method: options.method || (options.body !== undefined || options.form ? 'POST' : 'GET'),
@@ -49,10 +48,10 @@ export const request = async <T = Record<string, unknown>>(path: string, options
   if (res.status === 401 && path !== '/auth/login' && path !== '/auth/me') {
     if (!redirecting) {
       redirecting = true;
-      // 会话过期时跳回登录页并保留当前完整地址供回跳
+      // 记录当前完整站内地址作为 from，登录成功后原路回跳
       window.location.assign(`${ROUTER_BASENAME}/login?from=${encodeURIComponent(window.location.pathname + window.location.search)}`);
     }
-    // 返回永不 settle 的 Promise 阻断调用方 catch，避免跳转期间重复弹出错误提示
+    // 永不 settle 以阻断调用方 catch，避免跳转期间重复弹出错误提示
     return new Promise<T>(() => {});
   }
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;

@@ -1,4 +1,4 @@
-// 版本与目录原语：程序安装删除、预装自愈、数据布局迁移、环境目录克隆与备份
+// 版本与目录原语：DSH 程序安装删除、预装自愈与 musl 对齐、数据布局迁移、环境目录克隆、大小统计与备份
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -41,7 +41,7 @@ const MUSL_KOFFI_ARCH_PAIRS = [
  */
 export const fixKoffiMuslInDir = (rootDir: string): number => {
   let fixed = 0;
-  // 非 Linux 或无 musl 运行时直接跳过，ci 与开发环境不受影响
+  // 仅 Linux musl 环境需要对齐，其他平台直接跳过
   if (process.platform !== 'linux') {
     return 0;
   }
@@ -59,12 +59,12 @@ export const fixKoffiMuslInDir = (rootDir: string): number => {
         continue;
       }
       const full = path.join(dir, entry.name);
-      // koffi 包内的架构子目录需要逐个对齐，其余目录继续递归
+      // koffi 包内按架构分子目录，逐个对齐后继续递归其他目录
       if (entry.name.startsWith('@koromix')) {
         try {
           for (const sub of fs.readdirSync(full)) {
             const kdir = path.join(full, sub);
-            // 按当前架构把 musl 版覆盖到 glibc 路径，阻止 gcompat 误加载
+            // 把 musl 版 koffi.node 覆盖到 glibc 路径，阻止 gcompat 误加载 glibc 二进制
             for (const pair of archPairs) {
               const muslNode = path.join(kdir, pair.muslDir, 'koffi.node');
               const gnuDir = path.join(kdir, pair.glibcDir);
@@ -126,12 +126,12 @@ export const migrateDataLayout = (): void => {
   } catch (e) {
     console.error('[manager] 工具配置备份迁移失败:', e instanceof Error ? e.message : String(e));
   }
-  // 旧环境备份直接放在 /data/backups 下，迁入 /data/backups/envs 子目录
+  // 旧环境备份直接位于 /data/backups 下，迁入 /data/backups/envs
   try {
     const backupsRoot = paths.backupsRootDir;
     if (fs.existsSync(backupsRoot) && fs.statSync(backupsRoot).isDirectory()) {
       for (const entry of fs.readdirSync(backupsRoot)) {
-        // 跳过统一布局下的子目录
+        // 跳过统一布局下已有的子目录
         if (entry === 'envs' || entry === 'tool-configs') {
           continue;
         }
@@ -182,7 +182,7 @@ export const dshEntryJs = (ver: string): string => {
   return path.join(dshPkgDir(ver), 'lib', 'bin.js');
 };
 
-/** 判断版本目录内是否为完整的 DSH 程序：入口 bin.js、包 package.json 与包目录均需存在。 */
+/** 判断版本目录内是否为完整 DSH 程序：入口 bin.js、包 package.json 与包目录均需存在。 */
 export const hasDshProgram = (ver: string): boolean => {
   // 非法版本目录名直接判定为未安装，避免上层列表接口因异常不可用
   if (!ver || !isSafeSegment(ver)) {
@@ -198,8 +198,8 @@ export const hasDshProgram = (ver: string): boolean => {
   }
 };
 
-/** 确保镜像预装版本在运行目录中存在，被外部挂载卷覆盖时从 /app/preset-dsh 原子恢复。
- * 恢复过程先在目标父目录建临时目录完整复制并做 musl 对齐，旧残目录挪为 .incomplete 后再 rename 就位。
+/** 确保镜像预装版本存在于运行目录，被外部挂载卷覆盖时从 /app/preset-dsh 原子恢复。
+ * 恢复时先在目标父目录建临时目录完整复制并对齐 musl koffi，旧残目录挪为 .incomplete 后再 rename 就位。
  */
 export const ensurePresetProgram = (): void => {
   const pv = presetVersion();
@@ -252,7 +252,7 @@ export const profileDirOf = (home: string): string => {
   return path.join(home, 'profiles', 'web');
 };
 
-/** 有界并发统计目录占用字节数：按层分批（每批最多 16 个目录并发扫描），符号链接只计链接自身大小，读取失败按 0 处理。
+/** 有界并发统计目录占用：每批最多 16 个目录，符号链接只计链接自身大小，读取失败按 0 处理。
  * @param dir 待统计的目录
  * @returns 目录内文件与符号链接占用字节总和
  */
@@ -282,7 +282,7 @@ export const dirSizeBytes = async (dir: string): Promise<number> => {
             sizes.push((await fs.promises.stat(full)).size);
           }
         } catch {
-          // 单个条目读取失败按 0 处理
+          // 单个条目读取失败按 0 计
         }
       }
       return { sum: sizes.reduce((acc, n) => acc + n, 0), subDirs };
@@ -297,6 +297,7 @@ export const dirSizeBytes = async (dir: string): Promise<number> => {
   return batchTotals.reduce((acc, n) => acc + n, 0);
 };
 
+// 缓存目录扫描 Promise（60 秒有效），合并并发统计并避免频繁全量扫描
 const sizeCache = new Map<string, { at: number; p: Promise<number> }>();
 export const cachedDirSize = (dir: string, force = false): Promise<number> => {
   const hit = sizeCache.get(dir);
@@ -343,6 +344,7 @@ export const listPrograms = async () => {
   return list;
 };
 
+/** 在线安装 DSH 到临时目录，校验版本后移入程序库并做 musl koffi 对齐；完整版本已存在时直接复用。 */
 export const installProgramInto = async (spec: string, task: Task): Promise<string> => {
   const clean = String(spec || '').trim();
   if (!clean || !/^[0-9a-zA-Z][0-9a-zA-Z._-]*$/.test(clean)) {
@@ -444,7 +446,7 @@ export const pruneUnusedPrograms = async () => {
   return { ...res, skippedPreset, skippedRunning: [] as string[] };
 };
 
-// 克隆环境数据时排除的顶层条目：仅历史会话、日志与缓存，保留 storages/storage 等工作区与模型配置
+// 克隆环境时排除的顶层条目：仅历史会话、日志与缓存，保留 storages/storage 等工作区与模型配置
 const SESSION_EXCLUDE_TOP = new Set(['sessions', 'session-store', 'logs', 'cache', '.cache']);
 
 export const cloneHome = (srcHome: string, dstHome: string, includeSessions = true): void => {
@@ -481,17 +483,6 @@ export const applyTemplateHome = (dstHome: string): void => {
     throw new HttpError(500, '镜像默认种子缺失：未找到 profiles/web/package.json，无法按模板初始化环境');
   }
   fs.cpSync(paths.seedDir, dstHome, { recursive: true, dereference: false, force: true });
-};
-
-/** 仅补充镜像种子中缺失的文件，不覆盖目标环境已有的 package.json 等用户文件。
- * @param dstHome 目标环境数据目录
- */
-export const applyTemplateHomeMissingOnly = (dstHome: string): void => {
-  fs.mkdirSync(dstHome, { recursive: true });
-  if (!fs.existsSync(path.join(paths.seedDir, 'profiles', 'web', 'package.json'))) {
-    throw new HttpError(500, '镜像默认种子缺失：未找到 profiles/web/package.json，无法按模板初始化环境');
-  }
-  fs.cpSync(paths.seedDir, dstHome, { recursive: true, dereference: false, force: false });
 };
 
 export const allocateEnvId = (preferred?: string): string => {
@@ -574,7 +565,7 @@ export const listBackups = async () => {
   fs.mkdirSync(paths.backupsDir, { recursive: true });
   let dirs: string[] = [];
   try {
-    // 逐条容错：单个悬空软链或坏条目不影响其余备份的展示
+    // 逐条容错：单个悬空软链或坏条目不影响其余备份展示
     dirs = fs.readdirSync(paths.backupsDir).filter((n) => {
       try {
         return fs.statSync(path.join(paths.backupsDir, n)).isDirectory();

@@ -1,4 +1,4 @@
-// 被测对象：src/server/files.ts 文件与目录管理模块
+// 被测对象：src/server/files.ts 的目录列表、文本读写与乐观锁、上传、重命名删除及受保护路径拦截
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -76,7 +76,7 @@ describe('files manager', () => {
   });
 
   it('拒绝通过符号链接目录绕过受保护路径写入', () => {
-    // 构造指向受保护系统目录 /proc 的符号链接，验证真实路径同样受保护
+    // 指向受保护系统目录 /proc 的软链，验证按真实路径同样拒绝
     const link = path.join(process.env.WORK_DIR!, 'proc-link');
     fs.symlinkSync('/proc', link, 'dir');
     expect(() => makeDirectory(link, 'escape')).toThrow(/受保护/);
@@ -88,7 +88,7 @@ describe('files manager', () => {
     const written = await saveUploadedFiles(base, [{ filename: 'root-upload.txt', data: new TextEncoder().encode('hello') }]);
     expect(written).toEqual([path.join(base, 'root-upload.txt')]);
     expect(fs.readFileSync(path.join(base, 'root-upload.txt'), 'utf8')).toBe('hello');
-    // /work 与当前 WORK_DIR 根自身仍禁止作为删除/写入目标
+    // /work 与当前 WORK_DIR 根自身仍禁止删除/写入
     expect(() => writeTextFile('/work', 'x')).toThrow(/受保护/);
     const delRoot = deleteFileEntries([base]);
     expect(delRoot.succeeded.length).toBe(0);
@@ -114,12 +114,12 @@ describe('files manager', () => {
     expect(dirEntry.protected).toBe(true);
     expect(dirEntry.isDir).toBe(true);
 
-    // 指向受保护目录内的悬空软链写入与仅新建均被 403 拒绝，且软链本身保持不变
+    // 指向受保护目录的悬空软链写入与 onlyNew 均被拒，软链本身保持不变
     expect(() => writeTextFile(danglingProtected, 'x')).toThrow(/受保护/);
     expect(() => writeTextFile(danglingProtected, 'x', true)).toThrow(/受保护/);
     expect(fs.lstatSync(danglingProtected).isSymbolicLink()).toBe(true);
 
-    // 普通悬空软链可删除，重命名仅移动链接自身
+    // 普通悬空软链可删除；重命名只移动链接自身
     const deleted = deleteFileEntries([danglingNormal]);
     expect(deleted.succeeded).toEqual([danglingNormal]);
     expect(fs.existsSync(danglingNormal)).toBe(false);
@@ -138,11 +138,11 @@ describe('files manager', () => {
     const initial = readTextFile(linkFile);
     expect(initial.content).toBe('v1');
 
-    // mtime 不匹配时 409 且内容不被覆盖
+    // mtime 不匹配：409 且内容不被覆盖
     expect(() => writeTextFile(linkFile, 'v2', false, '2000-01-01T00:00:00.000Z')).toThrow(/已被修改/);
     expect(fs.readFileSync(realFile, 'utf8')).toBe('v1');
 
-    // mtime 匹配时原子替换真实目标，软链本身保留
+    // mtime 匹配：原子替换真实目标并保留软链本身
     const saved = writeTextFile(linkFile, 'v2', false, initial.mtime);
     expect(saved.path).toBe(linkFile);
     expect(saved.size).toBe(2);
@@ -150,10 +150,10 @@ describe('files manager', () => {
     expect(fs.lstatSync(linkFile).isSymbolicLink()).toBe(true);
     expect(fs.lstatSync(realFile).isFile()).toBe(true);
 
-    // 目标不存在时带 expectedMtime 返回 404
+    // 目标不存在且带 expectedMtime 时视为 404
     expect(() => writeTextFile(path.join(base, 'ghost.txt'), 'x', false, initial.mtime)).toThrow(/不存在/);
 
-    // onlyNew 对已存在文件与悬空软链均返回 409
+    // onlyNew 对已存在文件与悬空软链均返回 409（已存在）
     expect(() => writeTextFile(realFile, 'x', true)).toThrow(/已存在/);
     const danglingNew = path.join(base, 'dangling-new');
     fs.symlinkSync(path.join(base, 'missing.txt'), danglingNew);

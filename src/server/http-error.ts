@@ -1,6 +1,5 @@
-// 业务错误类型：携带 HTTP 状态码与可选附加字段
+// 业务错误类型：封装 HTTP 状态码、错误消息与可选附加字段，供接口层统一转换为 JSON 响应
 export class HttpError extends Error {
-  // 构造带 HTTP 状态码与附加字段的错误实例
   constructor(public status: number, message: string, public extra?: Record<string, unknown>) {
     super(message);
   }

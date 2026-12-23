@@ -1,4 +1,4 @@
-// 后台任务：任务状态机、命令执行与取消、日志缓冲及环境与包缓存互斥锁
+// 后台任务：任务状态机、命令执行与取消、日志缓冲、操作审计日志及环境与包缓存互斥锁
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -40,7 +40,7 @@ const OPS_LOG_KEEP_BYTES = 1024 * 1024;
 const CANCEL_TERM_WAIT_MS = 3000;
 const CANCEL_KILL_WAIT_MS = 1000;
 
-// 按字节截断操作审计日志并丢弃首半行，保留 UTF-8 完整且原子替换文件
+// 操作审计日志超过 2MB 时截断保留约 1MB：丢弃行首残段并保证 UTF-8 边界完整，再原子替换
 const trimOpsLog = (): void => {
   try {
     const file = paths.opsLogFile;
@@ -99,7 +99,7 @@ export const appendTaskLog = (task: Task, line: string): void => {
   if (!line) {
     return;
   }
-  // 保留回车分隔的进度输出为独立行，避免直接删除 \r 导致多段进度粘连
+  // 将回车分隔的进度输出拆为独立行，避免直接删除 \r 导致多段进度粘连
   const clean = line.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n+$/g, '');
   if (!clean) {
     return;
@@ -114,16 +114,6 @@ export const appendTaskLog = (task: Task, line: string): void => {
 export const getTask = (id: string): { task: Task } | null => {
   const h = handles.get(id);
   return h ? { task: h.task } : null;
-};
-
-export const listRunningTasks = (): Task[] => {
-  const running: Task[] = [];
-  for (const h of handles.values()) {
-    if (h.task.status === 'running') {
-      running.push(h.task);
-    }
-  }
-  return running;
 };
 
 export const hasRunningTaskWhere = (pred: (t: Task) => boolean): boolean => {
@@ -160,7 +150,7 @@ interface FinishTaskOptions {
 
 export const finishTask = (opts: FinishTaskOptions): void => {
   const { task, status, error, result } = opts;
-  // endedAt 作为终态唯一标记，重复或并发调用直接忽略避免重复审计与广播
+  // endedAt 作为终态唯一标记，重复或并发 finishTask 直接忽略，避免重复审计与广播
   if (task.endedAt) {
     return;
   }
@@ -297,7 +287,7 @@ export const runCommand = (params: RunCommandTaskParams): Promise<number> => {
       flushState(stderrState);
       settle(() => reject(err));
     });
-    // close 在 stdio 全部结束之后触发，确保尾部输出已通过 onLine/logToTask 送达
+    // close 在 stdio 全部结束后触发，确保尾部输出已通过 onLine/logToTask 送达
     child.on('close', (code) => {
       h?.procs.delete(child);
       flushState(stdoutState);
@@ -316,7 +306,7 @@ const isProcessAlive = (p: ChildProcess): boolean => {
   return p.exitCode === null && p.signalCode === null;
 };
 
-// 优先向进程组发信号，失败时回退单进程信号
+// 优先向进程组发送信号，失败（非组长或已退出）时回退单进程信号
 const signalProcess = (p: ChildProcess, signal: NodeJS.Signals): void => {
   if (!isProcessAlive(p)) {
     return;
@@ -326,7 +316,6 @@ const signalProcess = (p: ChildProcess, signal: NodeJS.Signals): void => {
       process.kill(-p.pid, signal);
       return;
     } catch {
-      // 进程组信号失败（如子进程非组长或已退出）时回退到单进程信号
     }
   }
   try {
@@ -383,7 +372,7 @@ export const cancelTask = async (taskId: string): Promise<boolean> => {
     return false;
   }
   h.task.status = 'cancelled';
-  // 先快照钩子，避免等待子进程退出期间被并发 finishTask 清空而跳过取消钩子
+  // 先快照取消钩子，避免等待子进程退出期间被并发 finishTask 清空而跳过
   const hooks = [...h.cancelHooks];
   const procs = Array.from(h.procs);
   for (const p of procs) {

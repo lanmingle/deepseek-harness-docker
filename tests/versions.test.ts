@@ -1,4 +1,4 @@
-// 被测对象：src/server/versions.ts 的程序列表、克隆、备份、迁移与目录统计
+// 被测对象：src/server/versions.ts 的程序清单/删除、环境克隆/备份、预装自愈、布局迁移与目录大小统计
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -112,7 +112,7 @@ describe('versions & programs', () => {
 
     const bn = copyEnvToBackup('bk-good', 'copy-test');
     expect(bn).toBeTruthy();
-    // 源环境在复制备份后保持不变
+    // 复制备份后源环境保持不变
     expect(fs.existsSync(path.join(home, 'profiles', 'web', 'package.json'))).toBe(true);
     const backupsDir = path.join(process.env.DATA_DIR!, 'backups', 'envs');
     fs.symlinkSync(path.join(backupsDir, 'missing-target'), path.join(backupsDir, 'dangling-backup'));
@@ -135,7 +135,7 @@ describe('versions & programs', () => {
     expect(hasDshProgram('../escape')).toBe(false);
     expect(hasDshProgram('0.3.0-rc.4')).toBe(true);
 
-    // 只有 bin.js 缺少 package.json 的半残目录不算已安装
+    // 缺 package.json 的半残目录不算已安装
     const broken = path.join(process.env.DSH_INSTALL_DIR!, '0.1.0-broken');
     fs.mkdirSync(path.join(broken, 'lib', 'node_modules', '@deepseek-ai', 'dsh', 'lib'), { recursive: true });
     fs.writeFileSync(path.join(broken, 'lib', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js'), '');
@@ -170,7 +170,7 @@ describe('versions & programs', () => {
     fs.writeFileSync(path.join(presetPkg, 'lib', 'bin.js'), 'console.log("preset");');
     fs.writeFileSync(path.join(preset, 'marker.txt'), 'from-preset');
 
-    // 运行目录放一个只有 bin.js 的残缺版本，触发原子替换
+    // 运行目录预置仅含 bin.js 的残缺版本，触发原子恢复
     const dest = path.join(process.env.DSH_INSTALL_DIR!, pv);
     fs.rmSync(dest, { recursive: true, force: true });
     const brokenPkg = path.join(dest, 'lib', 'node_modules', '@deepseek-ai', 'dsh');
@@ -184,10 +184,10 @@ describe('versions & programs', () => {
     expect(fs.readFileSync(path.join(dest, 'marker.txt'), 'utf8')).toBe('from-preset');
     expect(fs.existsSync(path.join(dest, 'stale.txt'))).toBe(false);
     expect(fs.readFileSync(path.join(presetPkg, 'lib', 'bin.js'), 'utf8')).toBe('console.log("preset");');
-    // 恢复后不残留临时目录
+    // 恢复后不残留 .preset-restore-* 临时目录
     const leftover = fs.readdirSync(process.env.DSH_INSTALL_DIR!).filter((n) => n.startsWith('.preset-restore-'));
     expect(leftover.length).toBe(0);
-    // 已健康时重复调用不做任何破坏
+    // 已健康时重复调用不破坏现有目录
     ensurePresetProgram();
     expect(hasDshProgram(pv)).toBe(true);
     expect(fs.readFileSync(path.join(dest, 'marker.txt'), 'utf8')).toBe('from-preset');

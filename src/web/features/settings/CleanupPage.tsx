@@ -1,4 +1,4 @@
-// 设置-数据清理子页：集中承载日志、插件诊断日志、安装临时目录、依赖与缓存及未引用程序清理动作
+// 设置-数据清理子页：清理日志、插件诊断日志、安装临时目录、pnpm 缓存、多余依赖与未引用版本
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { API_BASE } from '@/config/constants';
@@ -32,7 +32,7 @@ export function CleanupPage() {
   const refreshTick = useTaskStore((s) => s.refreshTick);
 
   const load = useCallback(async (): Promise<void> => {
-    // 仅首次加载显示下拉扫描态，任务完成后的后台刷新不闪烁
+    // 只有首次加载显示下拉扫描态，任务完成后的静默刷新不闪烁
     if (!loadedRef.current) {
       setEnvsLoading(true);
     }
@@ -66,7 +66,7 @@ export function CleanupPage() {
     }
     setBusy(true);
     try {
-      // 仅 prune-deps 需要指定目标环境，plugin-logs 等其余模式不附带 envId 以清理全部未运行环境
+      // 只有 prune-deps 需要指定目标环境，其余模式不传 envId 以作用于全部未运行环境
       const body: { kind: string; envId?: string } = kind === 'prune-deps' ? { kind, envId: targetEnvId } : { kind };
       const r = await request<CleanResponse>('/storage/clean', { method: 'POST', body });
       if (r.taskId) {

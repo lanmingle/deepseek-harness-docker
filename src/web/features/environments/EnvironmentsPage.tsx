@@ -1,4 +1,4 @@
-// 独立「环境管理」菜单页：管理多套独立数据与插件的运行环境（CRUD、切换、克隆、升降级）
+// 环境管理页：维护独立数据与插件组合的运行环境（新建、克隆、切换、改绑版本、编辑、重置与删除）
 import { useCallback, useEffect, useState } from 'react';
 
 import { request } from '@/shared/api/client';
@@ -21,7 +21,6 @@ import { EditEnvDialog } from './EditEnvDialog';
 import type { PreflightData } from './EnvShared';
 import { ResetEnvDialog } from './ResetEnvDialog';
 
-// procState/template 字段由后端环境视图返回，这里用交叉类型兼容共享类型补齐前后的声明形态
 type EnvView = EnvInfo & { procState?: string; template?: string };
 
 export function EnvironmentsPage() {
@@ -44,7 +43,7 @@ export function EnvironmentsPage() {
       const list = e.items || [];
       setEnvs(list);
       setPrograms(p.items || []);
-      // 列表刷新后清理已不存在的勾选项，避免对已删除环境执行批量操作
+      // 列表刷新后剔除已不存在的勾选项，避免对已删除环境执行批量操作
       setSelected((prev) => {
         const next = prev.filter((id) => list.some((item) => item.id === id));
         return next.length === prev.length ? prev : next;
@@ -106,7 +105,7 @@ export function EnvironmentsPage() {
         return;
       }
       const r = await request<{ ok: boolean; failed?: { target?: string; reason: string }[] }>(`/envs/${env.id}`, { method: 'DELETE' });
-      // 后端业务失败仍可能返回 HTTP 200，需要检查 ok 字段并提示原因
+      // 业务失败仍可能返回 HTTP 200，需要检查 ok 字段并提示具体原因
       if (!r.ok) {
         showToast(r.failed?.[0]?.reason || '删除环境失败', 'error');
         return;

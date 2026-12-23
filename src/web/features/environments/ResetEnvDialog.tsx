@@ -1,4 +1,4 @@
-// 重置环境数据弹窗：重置为镜像默认模板或从其它环境复制覆盖（自动备份）
+// 重置环境数据弹窗：可重置为镜像默认模板或从其它环境克隆覆盖，执行前自动备份当前数据
 import { useEffect, useState } from 'react';
 
 import { request } from '@/shared/api/client';

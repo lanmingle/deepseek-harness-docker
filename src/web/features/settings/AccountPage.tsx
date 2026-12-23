@@ -1,4 +1,4 @@
-// 设置-账号安全子页：修改管理密码（未由环境变量托管时可用）
+// 设置-账号安全子页：在密码未由环境变量托管时修改管理密码
 import { useEffect, useState } from 'react';
 
 import { useNavigate } from 'react-router';

@@ -1,4 +1,4 @@
-// 被测对象：src/server/proxy.ts 的跳转 Location 归一化与会话 Cookie 剔除纯函数
+// 被测对象：src/server/proxy.ts 的跳转 Location 归一化与 SESSION_COOKIE 剔除纯函数
 import { describe, it, expect, beforeEach, afterEach } from '@rstest/core';
 
 import { SESSION_COOKIE } from '../src/server/auth';

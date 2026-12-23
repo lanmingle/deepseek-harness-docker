@@ -1,4 +1,4 @@
-// 文件管理页：左侧懒加载目录树，右侧文件列表与多标签内嵌编辑器共享同一份草稿状态
+// 文件管理页：左侧懒加载目录树，右侧文件列表与多标签编辑器共享草稿状态与未保存拦截
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useNavigate } from 'react-router';
@@ -18,25 +18,18 @@ import { useSystemStore } from '@/stores/systemStore';
 import { DirectoryTree } from './DirectoryTree';
 import { FileEditorPanel } from './FileEditorPanel';
 
+/** 单个标签的编辑草稿；original 为最近一次读取或保存成功的基线文本，用于判断未保存修改。 */
 interface EditorDraft {
-  /** 当前草稿文本 */
   content: string;
-  /** 最近一次读取或保存成功的基线文本，用于判断未保存修改 */
   original: string;
-  /** 是否正在读取文件内容 */
   loading: boolean;
-  /** 是否正在保存 */
   saving: boolean;
-  /** 读取失败的中文错误信息 */
   loadError: string;
-  /** 受保护文件只读展示，禁止修改 */
   readOnly: boolean;
 }
 
 interface TabsState {
-  /** 已打开的编辑器标签路径列表 */
   open: string[];
-  /** 当前激活标签路径 */
   active: string | null;
 }
 
@@ -55,19 +48,13 @@ interface UploadResponse {
 
 const EMPTY_DRAFT: EditorDraft = { content: '', original: '', loading: false, saving: false, loadError: '', readOnly: false };
 
-/** 提取完整路径末段名称用于提示文案。
- * @param fullPath 完整文件路径
- * @returns 路径末段名称，空路径时返回原值
- */
+/** 取路径末段作为提示用文件名，空路径时回退原值。 */
 const baseNameOf = (fullPath: string): string => {
   const parts = fullPath.split('/').filter(Boolean);
   return parts[parts.length - 1] || fullPath;
 };
 
-/** 生成标签显示文本：文件名前附带最近一级目录，便于区分同名文件。
- * @param fullPath 完整文件路径
- * @returns 带目录前缀的标签文本
- */
+/** 生成标签标题：文件名前附上一级目录，便于区分同名文件。 */
 const tabLabelOf = (fullPath: string): string => {
   const parts = fullPath.split('/').filter(Boolean);
   if (parts.length <= 1) {
@@ -76,11 +63,7 @@ const tabLabelOf = (fullPath: string): string => {
   return `${parts[parts.length - 2]}/${parts[parts.length - 1]}`;
 };
 
-/** 判断路径是否等于目标路径或位于目标目录前缀内（按路径分隔符边界匹配）。
- * @param filePath 待判断的文件路径
- * @param targetPath 目录或文件路径
- * @returns 命中目标本身或子路径返回 true
- */
+/** 判断路径是否等于目标路径或位于其目录前缀内，按路径分隔符边界匹配。 */
 const isSameOrUnder = (filePath: string, targetPath: string): boolean => {
   const normalized = targetPath.replace(/\/+$/, '');
   if (!normalized) {
@@ -89,12 +72,7 @@ const isSameOrUnder = (filePath: string, targetPath: string): boolean => {
   return filePath === normalized || filePath.startsWith(`${normalized}/`);
 };
 
-/** 将重命名或移动前的路径映射为移动后的路径。
- * @param filePath 需要映射的路径
- * @param from 移动前路径
- * @param to 移动后路径
- * @returns 映射后的路径，不相关路径原样返回
- */
+/** 将重命名或移动前的路径映射到新路径，不相关路径原样返回。 */
 const remapPath = (filePath: string, from: string, to: string): string => {
   if (filePath === from) {
     return to;
@@ -105,10 +83,7 @@ const remapPath = (filePath: string, from: string, to: string): string => {
   return filePath;
 };
 
-/** 有未保存修改时拦截浏览器关闭与刷新，并返回页面内放弃修改确认函数。
- * @param hasDirty 是否存在未保存修改
- * @returns 页面内确认函数，无修改时直接返回 true
- */
+/** 有未保存修改时注册 beforeunload 拦截关闭与刷新，并返回页面内放弃修改确认函数；无修改时直接返回 true。 */
 const useDirtyBlocker = (hasDirty: boolean): ((message?: string) => Promise<boolean>) => {
   useEffect(() => {
     if (!hasDirty) {
@@ -130,8 +105,6 @@ const useDirtyBlocker = (hasDirty: boolean): ((message?: string) => Promise<bool
   }, [hasDirty]);
 };
 
-/** 渲染双栏文件管理 FilesPage 组件。
- */
 export function FilesPage() {
   const [dirPath, setDirPath] = useState('');
   const [inputPath, setInputPath] = useState('');
@@ -147,6 +120,7 @@ export function FilesPage() {
   const [deletingPath, setDeletingPath] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // 目录与草稿请求代次、已加载草稿集合存入 ref：丢弃过期响应，并在重命名或删除时同步清理
   const dirSeqRef = useRef(0);
   const dirPathRef = useRef('');
   const draftSeqRef = useRef<Record<string, number>>({});
@@ -168,6 +142,7 @@ export function FilesPage() {
   const confirmDiscard = useDirtyBlocker(hasDirty);
 
   const loadDir = useCallback(async (target: string): Promise<void> => {
+    // 递增目录请求代次，快速切换目录时只接受最后一次请求的结果
     const seq = dirSeqRef.current + 1;
     dirSeqRef.current = seq;
     setDirLoading(true);
@@ -197,7 +172,7 @@ export function FilesPage() {
 
   useEffect(() => { void loadDir(''); }, [loadDir]);
 
-  // 仅在当前浏览目录未变化时刷新列表，避免异步保存完成把用户拉回旧目录
+  // 仅当前浏览目录未变化时刷新列表，避免异步保存完成把用户拉回旧目录
   const refreshCurrentDir = useCallback((target: string): void => {
     if (dirPathRef.current === target) {
       void loadDir(target);
@@ -205,6 +180,7 @@ export function FilesPage() {
   }, [loadDir]);
 
   const loadDraft = useCallback(async (filePath: string, readOnly: boolean): Promise<void> => {
+    // 每个文件独立维护读取代次，重试或重命名后旧响应不会覆盖新草稿
     const seq = (draftSeqRef.current[filePath] || 0) + 1;
     draftSeqRef.current[filePath] = seq;
     setDrafts((prev) => ({
@@ -257,6 +233,7 @@ export function FilesPage() {
         : (remaining.length ? remaining[remaining.length - 1] : null);
       return { open: remaining, active };
     });
+    // 递增被移除文件的读取代次并清理已加载标记，使在途响应失效
     const removedPaths: string[] = [];
     for (const key of Object.keys(draftSeqRef.current)) {
       if (predicate(key) && !removedPaths.includes(key)) {
@@ -288,6 +265,7 @@ export function FilesPage() {
 
   const closeEditorTab = async (filePath: string): Promise<void> => {
     const draft = drafts[filePath];
+    // 存在未保存修改时先确认放弃，确认后才移除标签与草稿
     if (draft && draft.content !== draft.original) {
       const ok = await confirmDiscard(`「${baseNameOf(filePath)}」有未保存修改，确认放弃吗？`);
       if (!ok) {
@@ -330,7 +308,7 @@ export function FilesPage() {
         if (!cur) {
           return prev;
         }
-        // 保存成功仅更新基线内容，保存期间的新输入仍保持未保存状态
+        // 保存成功只把基线更新为提交时的文本，保存期间的新输入仍保持未保存状态
         return { ...prev, [filePath]: { ...cur, saving: false, original: contentToSave } };
       });
       showToast('文件已保存', 'success');
@@ -357,6 +335,7 @@ export function FilesPage() {
     if (from === to) {
       return;
     }
+    // 重命名或移动后同步重映射标签、草稿、已加载标记与请求代次
     setTabsState((prev) => ({
       open: prev.open.map((p) => remapPath(p, from, to)),
       active: prev.active ? remapPath(prev.active, from, to) : null,
@@ -383,7 +362,7 @@ export function FilesPage() {
       }
     }
     draftSeqRef.current = nextSeq;
-    // 正在读取中的草稿在路径变更后重新加载，避免遗留加载态
+    // 仍在读取中的草稿在路径变更后按新路径重新加载，避免遗留加载态
     for (const [key, value] of Object.entries(drafts)) {
       if (value.loading) {
         const mapped = remapPath(key, from, to);
@@ -513,7 +492,7 @@ export function FilesPage() {
   };
 
   const handleOpenTerminal = (targetDir: string): void => {
-    // 通过路由 state 一次性传递目标目录，终端页消费后立即清除
+    // 通过路由 state 一次性传递目标目录，终端页消费后立即清除，避免刷新后重复建标签
     navigate(ROUTES.terminal, { state: { cwd: targetDir } });
   };
 

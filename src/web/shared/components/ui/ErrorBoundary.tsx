@@ -1,4 +1,4 @@
-// 全局 React 渲染错误边界类组件（React 规范要求错误边界使用类组件）
+// 全局渲染错误边界类组件：React 要求错误边界以类组件实现
 import { Component, type ReactNode } from 'react';
 
 import { Button } from './Button';
@@ -11,6 +11,7 @@ interface BoundaryState {
   error: Error | null;
 }
 
+/** 捕获子树渲染异常并展示降级卡片与刷新入口。 */
 export class ErrorBoundary extends Component<BoundaryProps, BoundaryState> {
   constructor(props: BoundaryProps) {
     super(props);
@@ -22,7 +23,6 @@ export class ErrorBoundary extends Component<BoundaryProps, BoundaryState> {
   }
 
   render() {
-    // 捕获到渲染异常时展示降级卡片与刷新按钮
     if (this.state.error) {
       return (
         <div className="m-10 p-6 bg-white rounded-xl border border-red-200 max-w-2xl">

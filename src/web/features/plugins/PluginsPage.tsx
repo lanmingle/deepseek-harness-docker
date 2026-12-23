@@ -1,4 +1,4 @@
-// 独立「插件管理」菜单页：按环境管理第三方插件与官方可选 bundle（CRUD、升降、批量、豁免、安全模式）
+// 插件管理页：按环境维护第三方插件与官方可选组件（安装、启停、改版本、豁免、同步与安全模式）
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { request } from '@/shared/api/client';
@@ -17,7 +17,7 @@ import { PluginExemptDialog } from './PluginExemptDialog';
 import { PluginSyncDialog } from './PluginSyncDialog';
 import { PluginVersionDialog } from './PluginVersionDialog';
 
-// initialized 字段由共享类型补齐，这里用交叉类型兼容补齐前后的声明形态
+// 兼容旧后端响应可能省略 initialized 字段，页面以 initialized !== false 判断是否已初始化
 type PluginsPayloadCompat = PluginsPayload & { initialized?: boolean };
 
 interface ToggleResponse {
@@ -57,6 +57,7 @@ export function PluginsPage() {
   const [safeModeBusy, setSafeModeBusy] = useState(false);
   const openTask = useTaskStore((s) => s.openTask);
   const refreshTick = useTaskStore((s) => s.refreshTick);
+  // 环境与插件列表请求代次及挂载标记，用于丢弃旧环境响应并避免卸载后写状态
   const envsSeqRef = useRef(0);
   const pluginsSeqRef = useRef(0);
   const mountedRef = useRef(true);
@@ -107,6 +108,7 @@ export function PluginsPage() {
     }
   }, []);
 
+  // 卸载时递增代次并标记未挂载，使所有在途请求的返回失效
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -119,7 +121,7 @@ export function PluginsPage() {
   useEffect(() => { void loadEnvs(); }, [loadEnvs, refreshTick]);
   useEffect(() => { void loadPlugins(envId); }, [loadPlugins, envId, refreshTick]);
 
-  // 切换环境时清空旧环境数据与弹窗目标，避免 A 环境列表被挂到 B 环境下操作
+  // 切换环境时清空旧环境数据、勾选项与弹窗目标，避免把 A 环境插件挂到 B 环境下操作
   useEffect(() => {
     setData(null);
     setDataEnvId('');
@@ -128,7 +130,7 @@ export function PluginsPage() {
     setExTargetName(null);
   }, [envId]);
 
-  // 插件列表刷新后过滤不存在的勾选项并关闭目标已消失的弹窗
+  // 插件列表变化后剔除已不存在的勾选项，并关闭目标已消失的弹窗
   useEffect(() => {
     if (!data) {
       return;
@@ -143,7 +145,7 @@ export function PluginsPage() {
   }, [data]);
 
   const currentEnvMeta = envs.find((e) => e.id === envId);
-  // 仅展示与当前 envId 匹配的数据，避免切换环境的渲染间隙把旧环境插件挂到新环境下
+  // 只采用与当前 envId 匹配的数据，避免切换环境的渲染间隙展示旧环境插件
   const activeData = data && dataEnvId === envId ? data : null;
   const plugins = activeData?.plugins || [];
   const initialized = activeData?.initialized !== false;

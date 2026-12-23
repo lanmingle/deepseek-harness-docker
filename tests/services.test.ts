@@ -1,4 +1,4 @@
-// 被测对象：src/server/services.ts 的默认环境、预检、安全模式、删除、重置与备份恢复编排
+// 被测对象：src/server/services.ts 的默认环境、预检、安全模式、环境删除/编辑/重置与备份恢复编排
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -249,7 +249,7 @@ describe('services orchestration', () => {
     expect(meta.name).toBe('恢复环境');
     expect(meta.template).toBe('official');
     expect(meta.dshVersion).toBe('0.3.0-rc.4');
-    // 原备份目录与 .json 元数据保留
+    // 恢复后原备份目录与 .json 元数据仍保留
     expect(fs.existsSync(backupDir)).toBe(true);
     expect(fs.existsSync(path.join(paths.backupsDir, `${backupName}.json`))).toBe(true);
 

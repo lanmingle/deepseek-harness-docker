@@ -1,4 +1,4 @@
-// 插件版本更换（升级/降级）弹窗：拉取远端发布版本并逐版本标注兼容性、弃用状态与升级方向
+// 插件版本更换弹窗：拉取远端发布版本，逐项标注兼容性、弃用状态与升级/降级方向
 import { useEffect, useState } from 'react';
 
 import { request } from '@/shared/api/client';
@@ -34,6 +34,7 @@ const parseVersion = (value: string): ParsedVersion => {
   return { parts, pre: rest.join('-') };
 };
 
+// 按核心段数值比较版本；无预发布标识的正式版高于同版本号的预发布版
 const compareVersions = (a: string, b: string): number => {
   const pa = parseVersion(a);
   const pb = parseVersion(b);

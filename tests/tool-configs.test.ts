@@ -1,4 +1,4 @@
-// 被测对象：src/server/tool-configs.ts 工具配置 CRUD 与备份恢复模块
+// 被测对象：src/server/tool-configs.ts 的自定义配置登记、内置/扩展档案解析、配置保存与 SSH 授权公钥管理
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,7 +32,7 @@ describe('tool-configs custom CRUD', () => {
     expect(updated[0].name).toBe('改名配置');
     expect(updated[0].note).toBe('新备注');
 
-    // resolveProfileKey 通过 custom:<id> 能找到对应路径
+    // resolveProfileKey 通过 custom:<id> 解析自定义配置路径
     const resolved = resolveProfileKey(`custom:${meta.id}`);
     expect(resolved.def.path).toBe(meta.path);
 
@@ -113,14 +113,14 @@ describe('tool-configs custom CRUD', () => {
   });
 
   it('保存软链配置文件时写入真实目标并保留软链', () => {
-    // 目标真实文件与指向它的软链路径
+    // 准备真实目标文件与指向它的软链路径
     const realFile = path.join(tmp, 'real-gitconfig');
     fs.writeFileSync(realFile, '[user]\n\tname = old\n', 'utf8');
     const linkPath = path.join(tmp, 'link-gitconfig');
     fs.symlinkSync(realFile, linkPath);
     const meta = createCustomProfile({ name: '软链配置', path: linkPath, note: '' });
     saveToolProfile(`custom:${meta.id}`, '[user]\n\tname = updated\n');
-    // 软链本身仍存在且指向原目标，真实文件内容已更新
+    // 写入后软链保留并仍指向原目标，真实文件内容已更新
     expect(fs.lstatSync(linkPath).isSymbolicLink()).toBe(true);
     expect(fs.readFileSync(realFile, 'utf8')).toContain('updated');
   });

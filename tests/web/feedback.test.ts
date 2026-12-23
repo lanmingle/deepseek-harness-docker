@@ -1,10 +1,10 @@
-// 被测对象：feedbackStore 的 Promise 确认弹窗 action 与 Toast action
+// 被测对象：feedbackStore 的 Toast 与 Promise 确认弹窗 action
 import { beforeEach, describe, expect, it } from '@rstest/core';
 
 import { useFeedbackStore } from '@/stores/feedbackStore';
 
 beforeEach(() => {
-  // 每个用例开始前重置反馈 store 到干净默认状态
+  // 每个用例前重置 toasts 与 confirm 到初始状态
   useFeedbackStore.setState({ toasts: [], confirm: null });
 });
 

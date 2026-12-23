@@ -1,4 +1,4 @@
-// 通用模态弹窗组件：支持标题、自定义正文、底部按钮插槽与模块级弹窗栈
+// 通用模态弹窗组件：Portal 渲染、标题与底部按钮插槽、模块级弹窗栈及 Esc 栈顶关闭
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -6,26 +6,20 @@ import { useI18n } from '@/shared/i18n';
 
 import { Button } from './Button';
 
-// 当前已打开弹窗的栈，Esc 只交给最后打开的栈顶弹窗处理
+// 已打开弹窗的栈，Esc 仅交给最后打开的栈顶弹窗处理
 const modalStack: symbol[] = [];
 
-// 首个弹窗打开前的 body 溢出样式，全部弹窗关闭后恢复
+// 首个弹窗打开前的 body overflow 值，全部关闭后恢复
 let previousBodyOverflow = '';
 
+/** 弹窗属性；closeOnBackdrop=false 可在脏表单等场景防止点击遮罩误关闭。 */
 interface ModalProps {
-  // 是否显示弹窗
   open: boolean;
-  // 弹窗标题
   title: string;
-  // 关闭回调（点击遮罩、关闭按钮或按 Esc 触发）
   onClose: () => void;
-  // 弹窗正文内容
   children: ReactNode;
-  // 底部自定义按钮区（不传则不渲染底栏）
   footer?: ReactNode;
-  // 弹窗最大宽度像素值
   maxWidth?: number;
-  // 点击遮罩是否关闭弹窗（脏表单等场景可关闭防误触）
   closeOnBackdrop?: boolean;
 }
 
@@ -35,6 +29,7 @@ export function Modal(props: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
 
+  // 用 ref 保存最新 onClose，避免回调变化触发重绑键盘监听
   useEffect(() => {
     onCloseRef.current = onClose;
   });
@@ -50,7 +45,7 @@ export function Modal(props: ModalProps) {
     }
     modalStack.push(token);
     const panel = panelRef.current;
-    // 打开时若焦点尚未落在弹窗内部（如 autoFocus 输入框），先把焦点移入弹窗面板
+    // 打开时若焦点尚未进入弹窗（如没有 autoFocus 输入框），先把焦点移入面板
     if (panel && !panel.contains(document.activeElement)) {
       panel.focus();
     }
@@ -58,7 +53,7 @@ export function Modal(props: ModalProps) {
       if (event.key !== 'Escape') {
         return;
       }
-      // 中文输入法组合态按 Esc 用于取消候选词，不关闭弹窗
+      // 输入法组合态下 Esc 用于取消候选词，不关闭弹窗
       if (event.isComposing || event.keyCode === 229) {
         return;
       }
@@ -80,7 +75,6 @@ export function Modal(props: ModalProps) {
     };
   }, [open]);
 
-  // 弹窗关闭时不挂载 DOM
   if (!open) {
     return null;
   }
@@ -115,16 +109,12 @@ export function Modal(props: ModalProps) {
   );
 }
 
+/** 弹窗底部取消/确认按钮栏属性；disabled 同时禁用两个按钮。 */
 export interface ModalFooterProps {
-  /** 点击取消回调 */
   onCancel: () => void;
-  /** 点击确认回调 */
   onConfirm: () => void;
-  /** 确认按钮文案 */
   confirmText?: string;
-  /** 是否危险操作样式 */
   danger?: boolean;
-  /** 是否同时禁用取消与确认按钮 */
   disabled?: boolean;
 }
 

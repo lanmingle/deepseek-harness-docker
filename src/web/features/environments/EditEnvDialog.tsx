@@ -1,4 +1,4 @@
-// 编辑环境名称、备注与工作目录弹窗（仅提交实际变更字段）
+// 编辑环境名称、备注与工作目录的弹窗，仅提交实际发生变化的字段
 import { useEffect, useState } from 'react';
 
 import { request } from '@/shared/api/client';

@@ -1,4 +1,4 @@
-// 运行概览页面：展示 DSH 状态、快捷控制、内存占用分解、最近任务与工具链版本
+// 运行概览页：展示 DSH 状态与控制、内存分解、最近任务、工具链版本与环境信息
 import { useEffect, useState } from 'react';
 
 import { request } from '@/shared/api/client';
@@ -13,8 +13,6 @@ import { confirmAction, showToast } from '@/stores/feedbackStore';
 import { useSystemStore } from '@/stores/systemStore';
 import { useTaskStore } from '@/stores/taskStore';
 
-/** 渲染运行概览 OverviewPage 组件。
- */
 export function OverviewPage() {
   const status = useSystemStore((s) => s.status);
   const error = useSystemStore((s) => s.error);
@@ -25,7 +23,7 @@ export function OverviewPage() {
   const [mem, setMem] = useState<MemoryBreakdown | null>(null);
   const [toolchainRefreshing, setToolchainRefreshing] = useState(false);
 
-  // 每 6 秒拉取一次进程内存分解数据（Hook 放在条件返回之前保证顺序固定）
+  // 每 6 秒采样一次内存分解；Hook 放在条件返回前以保证调用顺序稳定
   useEffect(() => {
     let cancelled = false;
     const load = async (): Promise<void> => {
@@ -35,12 +33,12 @@ export function OverviewPage() {
           setMem(r);
         }
       } catch {
-        // 内存指标拉取失败时静默跳过本轮
+        // 单轮内存采样失败时静默跳过，等待下一轮
       }
     };
     void load();
     const timer = setInterval(() => {
-      // 页面处于后台隐藏状态时跳过本轮采样，减少无效请求与 /proc 扫描
+      // 页面处于后台时跳过本轮采样，减少无效请求与 /proc 扫描
       if (document.visibilityState === 'visible') {
         void load();
       }
@@ -61,7 +59,7 @@ export function OverviewPage() {
   }
 
   const d = status.dsh;
-  // 优先精确匹配运行环境，未运行时再回退当前激活环境，避免名称与版本错配
+  // 优先匹配实际运行环境，未运行时回退当前激活环境，避免名称与版本错配
   const env = status.environments.find((e) => e.id === d.runningEnvId) ?? status.environments.find((e) => e.isCurrent);
   const fb = status.runtimeFallback;
 

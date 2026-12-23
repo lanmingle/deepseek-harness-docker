@@ -1,4 +1,4 @@
-// 被测对象：src/server/metrics.ts 的内存分解统计结构（Linux 读取 /proc，非 Linux 走回退分支）
+// 被测对象：src/server/metrics.ts 的内存分解统计（Linux 读取 /proc 进程数据，非 Linux 走回退分支）
 import { describe, it, expect } from '@rstest/core';
 
 import { getMemoryBreakdown } from '../src/server/metrics';

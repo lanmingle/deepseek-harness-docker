@@ -1,4 +1,4 @@
-// DSH 运行状态与环境聚合数据的 zustand 全局 store（只经 action 更新）
+// DSH 运行状态与环境聚合数据的全局 store，只通过 action 更新
 import { create } from 'zustand';
 
 import { request } from '@/shared/api/client';
@@ -12,7 +12,7 @@ interface SystemStore {
   controlDsh: (action: 'start' | 'stop' | 'restart') => Promise<void>;
 }
 
-// 进行中的 /state 请求，并发调用合并为同一次请求
+// 在途的 /state 请求，并发调用共享同一次请求结果
 let inFlight: Promise<void> | null = null;
 
 export const useSystemStore = create<SystemStore>()((set, get) => ({
@@ -23,7 +23,7 @@ export const useSystemStore = create<SystemStore>()((set, get) => ({
     if (inFlight) {
       return inFlight;
     }
-    // 仅在首次尚无任何状态数据时展示加载态，后续静默刷新不闪烁
+    // 仅首次尚无状态时进入加载态，后续静默刷新避免界面闪烁
     if (get().status === null) {
       set({ loading: true });
     }
@@ -32,7 +32,7 @@ export const useSystemStore = create<SystemStore>()((set, get) => ({
         const data = await request<SystemState>('/state');
         set({ status: data, error: null, loading: false });
       } catch (e: unknown) {
-        // 拉取失败保留旧状态，仅记录错误信息供页面展示重试
+        // 拉取失败保留旧状态，仅记录错误信息供页面提示与重试
         set({ error: e instanceof Error ? e.message : String(e), loading: false });
       } finally {
         inFlight = null;

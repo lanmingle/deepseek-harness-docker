@@ -1,4 +1,4 @@
-// 全局 Toast 通知与 Promise 确认弹窗宿主组件（消费 feedbackStore 渲染）
+// 全局 Toast 与 Promise 确认弹窗宿主，消费 feedbackStore 渲染到页面顶层
 import { useI18n } from '@/shared/i18n';
 import { useFeedbackStore } from '@/stores/feedbackStore';
 

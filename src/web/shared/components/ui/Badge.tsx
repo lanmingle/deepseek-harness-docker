@@ -1,4 +1,4 @@
-// 状态徽章组件：封装颜色语气与胶囊外观变体
+// 胶囊状态徽章组件：按 tone 映射颜色语气与文本样式
 import type { ReactNode } from 'react';
 
 import { tv } from 'tailwind-variants';
@@ -18,9 +18,7 @@ const badgeStyles = tv({
 });
 
 interface BadgeProps {
-  // 徽章颜色语气
   tone?: 'green' | 'yellow' | 'red' | 'blue' | 'gray';
-  // 徽章显示文本或节点
   children: ReactNode;
 }
 

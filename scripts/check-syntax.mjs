@@ -1,4 +1,4 @@
-// 构建期语法自检：使用 TypeScript 编译器 API 对 src/server、src/web、tests、scripts 下的 .ts/.tsx 做语法解析诊断
+// 构建期语法自检：用 TypeScript 编译器 API 解析 src/server、src/web、tests、scripts 下的 .ts/.tsx，只报告语法级诊断
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,7 @@ const fail = (message) => {
   process.exit(1);
 };
 
-// 依赖检查放在动态导入之前，避免在未安装依赖的宿主目录里抛出裸 ERR_MODULE_NOT_FOUND
+// 先检查 node_modules/typescript 再动态导入，避免在无依赖的宿主目录抛出裸 ERR_MODULE_NOT_FOUND
 const tsPackageFile = path.join(rootDir, 'node_modules', 'typescript', 'package.json');
 if (!fs.existsSync(tsPackageFile)) {
   fail('未找到 node_modules/typescript：本脚本依赖构建环境已安装的开发依赖，请在 Docker web-builder 容器内通过 npm run typecheck 或 npm run check:syntax 运行');
@@ -54,7 +54,7 @@ if (fileNames.length === 0) {
   fail(`未在 ${scanDirs.join('、')} 下找到可检查的 .ts/.tsx 文件`);
 }
 
-// 只做语法解析：noLib/noResolve 阻断类型与模块解析，诊断只取 syntactic diagnostics
+// noLib/noResolve 阻断类型与模块解析，只取 syntactic diagnostics，类型错误交给 tsc 两个配置检查
 const compilerOptions = {
   target: ts.ScriptTarget.ES2022,
   module: ts.ModuleKind.ESNext,

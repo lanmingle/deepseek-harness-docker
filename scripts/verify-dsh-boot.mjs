@@ -1,4 +1,4 @@
-// 构建期 DSH 启动自检：核对 loopback 适配、种子启动、launch token 换 Cookie 与 Cookie 回测
+// 构建期 DSH 启动门禁：确认 @deepseek-ai/dsh 前端产物含 loopback 适配串，并从种子副本启动 DSH 验证 HTTP 200 或 launch token 换 Cookie 后会话生效
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -53,7 +53,7 @@ const main = async () => {
     throw new Error(`DSH_SEED_DIR 不存在: ${seedDir}`);
   }
 
-  // loopback 搜索根限定在 @deepseek-ai/dsh 包目录（优先 dist），不再误扫整个 lib/node_modules
+  // loopback 搜索仅限 @deepseek-ai/dsh 包目录（优先 dist），避免误扫整个 lib/node_modules
   const dshPkgRoot = path.resolve(path.dirname(dshBin), '..');
   const distDir = path.join(dshPkgRoot, 'dist');
   const installRoot = fs.existsSync(distDir) ? distDir : dshPkgRoot;
@@ -121,7 +121,7 @@ const main = async () => {
     child.stdout.on('data', (d) => { logs += d.toString('utf8'); if (logs.length > 500000) logs = logs.slice(-300000); process.stdout.write(d); });
     child.stderr.on('data', (d) => { logs += d.toString('utf8'); if (logs.length > 500000) logs = logs.slice(-300000); process.stderr.write(d); });
 
-    // 轮询首页直到契约允许状态：200（直出）或 401（待 token 换 Cookie）；404/5xx/连接异常继续轮询
+    // 轮询首页直到 200（直出）或 401（待 token 换 Cookie）；404/5xx/连接异常继续轮询直至超时
     let ready = false;
     let readyStatus = 0;
     const deadline = Date.now() + 240000;
@@ -170,7 +170,7 @@ const main = async () => {
       if (retryCookies.length === 0) {
         throw new Error('携带 token 登录未返回 Set-Cookie，换 Cookie 链路异常，构建终止');
       }
-      // 带换得的 Cookie 回请受保护首页，确认会话真实生效而非仍落到未授权/登录跳转
+      // 携带换得的 Cookie 回请首页，确认会话真实生效而不是仍落入未授权响应
       const cookieHeader = retryCookies.map((c) => c.split(';')[0].trim()).filter(Boolean).join('; ');
       const authed = await fetch(`${origin}/`, {
         redirect: 'manual',

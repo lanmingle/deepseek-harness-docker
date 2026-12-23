@@ -1,4 +1,4 @@
-// 容器路径配置：集中定义可被环境变量覆盖的目录、文件、端口与命令路径
+// 容器路径与环境配置：集中解析可被环境变量覆盖的目录、数据文件、端口与平台命令名
 import path from 'node:path';
 
 const parsePort = (raw: string | undefined, fallback: number, name: string): number => {
@@ -40,6 +40,7 @@ export const paths = {
   get pnpmCmd() { return process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'; },
 };
 
+/** 校验环境 ID、版本目录名等路径段：仅允许字母数字开头且不含 .. 的长度受限字符集。 */
 export const isSafeSegment = (s: string): boolean => {
   return typeof s === 'string' && s.length > 0 && s.length <= 128 && !s.includes('..') && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(s);
 };

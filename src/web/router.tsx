@@ -1,4 +1,4 @@
-// 前端路由表：/__admin 下的登录页、懒加载页面、鉴权布局与中文路由错误页
+// 前端路由表：/__admin 下的登录页、懒加载业务页、鉴权布局与中文路由错误页
 import type { ComponentType } from 'react';
 
 import { createBrowserRouter, Link, Navigate, RouterProvider, useRouteError } from 'react-router';
@@ -9,12 +9,13 @@ import { RequireAuth } from '@/shared/components/layout/RequireAuth';
 import { Button } from '@/shared/components/ui/Button';
 import { ErrorBoundary } from '@/shared/components/ui/ErrorBoundary';
 
+/** 将动态 import 的具名导出适配为路由 lazy 所需的 Component。 */
 const lazyPage = (loader: () => Promise<Record<string, unknown>>, exportName: string) => async () => {
   const mod = await loader();
   return { Component: mod[exportName] as ComponentType };
 };
 
-// 将路由错误收窄为可读文本，未知错误给出中文兜底说明
+// 将路由错误收窄为可读文本，未知错误回退为中文提示
 const describeRouteError = (error: unknown): string => {
   if (error instanceof Error && error.message) {
     return error.message;
@@ -25,7 +26,7 @@ const describeRouteError = (error: unknown): string => {
   return '页面资源加载失败，请刷新页面重试';
 };
 
-/** 路由级异常兜底页：懒加载失败或路由渲染异常时展示中文提示与恢复入口。 */
+/** 路由级错误兜底页：懒加载失败或渲染异常时展示中文原因与恢复入口。 */
 export function RouteErrorPage() {
   const error = useRouteError();
   return (

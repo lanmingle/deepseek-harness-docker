@@ -1,4 +1,4 @@
-// 存储管理：磁盘占用统计、日志与临时目录清理及 pnpm 维护
+// 存储管理：统计磁盘占用、清理 DSH 日志/插件日志/安装临时目录并编排 pnpm 维护任务
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -10,7 +10,7 @@ import { listEnvironmentsView } from './services';
 import { createTask, finishTask, runCommand, acquireEnvLock, releaseEnvLock, acquireStoreLock, releaseStoreLock, hasRunningTaskWhere, type Task } from './tasks';
 import { cachedDirSize, invalidateSizeCache, envHome, profileDirOf, listPrograms, listBackups } from './versions';
 
-// 与 pnpm 安装或版本变更互斥的任务类型前缀，任务运行期间禁止安装清理与 pnpm 维护
+// 进行中时禁止清理安装临时目录与执行 pnpm 维护的任务类型前缀
 const INSTALL_TASK_TYPES = ['env-create', 'env-derive', 'env-version', 'dsh-install', 'plugin-install', 'plugin-batch', 'plugin-sync'];
 
 const hasRunningInstallTask = (): boolean => {
@@ -56,7 +56,6 @@ export const getStorageOverview = async (force = false) => {
   let logSize = 0;
   try { logSize = fs.statSync(paths.dshLogFile).size; } catch { }
 
-  // 备份总量用于存储卡片展示
   const backups = await listBackups();
   const backupsTotalSize = backups.reduce((acc, b) => acc + b.size, 0);
 
@@ -93,6 +92,7 @@ export const cleanPluginManagerLogs = (targetEnvId?: string): { cleaned: string[
   const cleaned: string[] = [];
   const skipped: string[] = [];
   for (const id of ids) {
+    // 运行中的环境跳过，避免删除正在写入的插件管理日志
     if (isProcessRunningFor(id)) { skipped.push(id); continue; }
     const dir = path.join(profileDirOf(envHome(id)), '.plugin-manager', 'logs');
     if (fs.existsSync(dir)) {
@@ -137,7 +137,7 @@ export const pnpmMaintenanceTask = (envId: string | null, action: 'prune-deps' |
   for (const id of locks) {
     acquireEnvLock(id, label);
   }
-  // pnpm store 全局互斥：与插件安装及并发 prune 任务共用同一把锁
+  // pnpm store 全局互斥锁与插件安装及并发 prune 任务共用，获取失败时释放已持有的环境锁
   try {
     acquireStoreLock(label);
   } catch (e) {

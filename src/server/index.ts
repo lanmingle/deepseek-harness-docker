@@ -1,4 +1,4 @@
-// 管理服务入口：原生 HTTP 分流管理接口、静态资源、SSE、终端 WebSocket 与 DSH 反向代理
+// 管理服务入口：原生 HTTP 负责路由分流（管理接口、静态资源、SSE、下载、终端 WebSocket）与 DSH 反向代理
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -43,7 +43,7 @@ const redirect = (res: http.ServerResponse, location: string): void => {
   res.end();
 };
 
-/** 转义 HTML 文本中的特殊字符，防止日志摘要注入页面结构。 */
+/** 转义 HTML 文本特殊字符，防止日志摘要注入页面结构。 */
 const escapeHtml = (text: string): string => {
   return text
     .replace(/&/g, '&amp;')
@@ -53,7 +53,7 @@ const escapeHtml = (text: string): string => {
     .replace(/'/g, '&#39;');
 };
 
-/** 返回 SPA 静态资源；urlPath 由调用方单次解码后传入，避免二次解码绕过目录边界。 */
+/** 返回 SPA 静态资源；urlPath 由调用方单次解码后传入，并校验解析后路径不越出 publicDir。 */
 const serveAsset = (res: http.ServerResponse, urlPath: string): void => {
   const rel = urlPath.replace(/^\/+/, '');
   const base = path.resolve(paths.publicDir);
@@ -67,13 +67,13 @@ const serveAsset = (res: http.ServerResponse, urlPath: string): void => {
     const cache = rel.startsWith('static/') || rel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache';
     res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': cache });
     const stream = fs.createReadStream(full);
-    // 读取流异常时结束响应，避免未监听的 error 事件使进程崩溃
+    // 读取流 error 时结束响应，避免未监听 error 事件使进程崩溃
     stream.on('error', () => { try { res.end(); } catch { } });
     stream.pipe(res);
   });
 };
 
-/** 返回非就绪状态引导页：仅 starting 状态自动刷新，error/stopped 展示中文状态与转义后的退出摘要。 */
+/** 返回非就绪引导页：starting 状态 3 秒自动刷新，error/stopped 展示中文状态与转义后的退出摘要且不刷新。 */
 const serveStartingPage = (res: http.ServerResponse): void => {
   const st = getDshStatus();
   const isStarting = st.state === 'starting';
@@ -97,7 +97,7 @@ const serveStartingPage = (res: http.ServerResponse): void => {
   res.end(html);
 };
 
-/** 判断路径是否命中公开免登录前缀；含编码斜杠、反斜杠或 .. 段的路径一律不豁免。 */
+/** 判断路径是否命中免登录公开前缀；含编码斜杠、反斜杠或 .. 段的路径一律不豁免。 */
 const isPublicPrefix = (pathname: string): boolean => {
   if (!pathname || /\\/.test(pathname) || /%2f|%5c/i.test(pathname) || pathname.split('/').includes('..')) {
     return false;
@@ -112,7 +112,7 @@ const isPublicPrefix = (pathname: string): boolean => {
   });
 };
 
-/** HTTP 与 WebSocket 共用的公开路径判断：原始路径含编码斜杠或反斜杠时不走免登录。 */
+/** HTTP 与 WebSocket 共用的公开路径判断：原始路径含编码斜杠或反斜杠时不免登录。 */
 const isPublicPath = (rawPathname: string, decodedPathname: string): boolean => {
   if (/%2f|%5c/i.test(rawPathname) || /\\/.test(rawPathname)) {
     return false;
@@ -169,7 +169,6 @@ const handleHttpRequest = async (req: http.IncomingMessage, res: http.ServerResp
           'Content-Length': st.size,
           'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(base)}`,
         });
-        // 0 字节文件无需创建读取流
         if (st.size === 0) {
           res.end();
           return;
@@ -218,7 +217,7 @@ const handleHttpRequest = async (req: http.IncomingMessage, res: http.ServerResp
     return;
   }
 
-  // DSH 反代路由
+  // DSH 反代路由：公开前缀或已登录会话才放行
   const pub = isPublicPath(rawPathname, pathname);
   if (!pub && !checkSessionHeaders(req.headers)) {
     const wantsHtml = req.method === 'GET' && String(req.headers.accept || '').includes('text/html');
@@ -255,11 +254,10 @@ const handleHttpRequest = async (req: http.IncomingMessage, res: http.ServerResp
 };
 
 const server = http.createServer((req, res) => {
-  // 统一兜底捕获异步处理中的未预期异常，避免未处理拒绝导致管理进程退出
+  // 统一兜底捕获异步处理中的未预期异常，避免未处理拒绝使管理进程退出
   void handleHttpRequest(req, res).catch((e) => {
     console.error('[manager] 请求处理异常:', e instanceof Error ? e.message : String(e));
     if (!res.headersSent) {
-      // 尝试补发 500 响应，发送失败时忽略
       try { sendJson(res, 500, { ok: false, error: '内部服务异常' }); } catch { }
     }
     else {
@@ -323,14 +321,15 @@ process.on('SIGTERM', () => void shutdown('SIGTERM'));
 process.on('SIGINT', () => void shutdown('SIGINT'));
 
 ensureDefaultEnvironment();
-// 延迟 15 秒在低优先级后台探测工具链版本，避免与 DSH 启动争抢 CPU 和内存
+// 延迟 15 秒在低优先级后台探测工具链版本，避免与 DSH 启动争抢 CPU 与内存
 setTimeout(() => initToolchains(), 15000).unref();
 
 server.listen(paths.port, '0.0.0.0', () => {
   console.log(`[manager] 管理服务已启动，监听 0.0.0.0:${paths.port}`);
   console.log(`[manager] 管理后台: http://<host>:${paths.port}/__admin/`);
   console.log(`[manager] 数据目录: ${paths.dataDir}，工作目录: ${paths.workDir}，DSH 安装目录: ${paths.dshInstallDir}`);
-  if (process.env.DSH_AUTO_START !== 'false') {
+  // 默认不自动启动 DSH，仅当 DSH_AUTO_START 严格等于 true 时拉起
+  if (process.env.DSH_AUTO_START === 'true') {
     try { startDshFlow(); } catch (e) { console.error('[manager] 自动启动 DSH 失败:', (e instanceof Error ? e.message : String(e))); }
   }
 });

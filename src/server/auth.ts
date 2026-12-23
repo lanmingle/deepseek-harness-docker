@@ -1,4 +1,4 @@
-// 登录鉴权：scrypt 密码校验、内存会话表与 Cookie 签发
+// 管理后台鉴权：scrypt 密码哈希与校验、内存会话表、Cookie 构造与登录密码初始化
 import crypto from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 
@@ -124,10 +124,9 @@ export const changePassword = async (oldPassword: string, newPassword: string): 
 
 export const createSession = (): string => {
   const now = Date.now();
-  // 会话数量较多时批量清理已过期条目，避免长期运行下 Map 无限增长
+  // 会话较多时批量清理过期条目，避免长期运行时 Map 无限增长
   if (sessions.size > 200) {
     for (const [t, exp] of sessions) {
-      // 过期令牌移除
       if (exp < now) {
         sessions.delete(t);
       }
@@ -188,16 +187,14 @@ export const checkSessionHeaders = (headers: { cookie?: string | string[] }): bo
   return validateSession(getSessionTokenFromHeaders(headers));
 };
 
-/** 按转发协议生成会话 Cookie 响应头。
- * @param token 会话令牌字符串
+/** 按反向代理协议构造会话 Cookie：X-Forwarded-Proto 首个协议值为 https 时附加 Secure。
+ * @param token 会话令牌
  * @param forwardedProto 反向代理传入的 X-Forwarded-Proto 头
  * @returns 可直接写入 Set-Cookie 的响应头值
  */
 export const buildSessionCookieForProto = (token: string, forwardedProto: string | string[] | undefined): string => {
-  // 取代理链中首个协议值并归一化为小写，用于判断是否附加 Secure
   const raw = Array.isArray(forwardedProto) ? forwardedProto.join(',') : (forwardedProto || '');
   const proto = raw.split(',')[0].trim().toLowerCase();
-  // HTTPS 终止时附加 Secure，避免 Cookie 明文回传
   const secure = proto === 'https' ? '; Secure' : '';
   return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure}`;
 };

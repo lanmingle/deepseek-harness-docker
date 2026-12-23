@@ -1,4 +1,4 @@
-// 环境弹窗共享的插件策略常量、预检数据结构与预检结果表子组件
+// 环境弹窗共享的插件处理策略、预检数据结构与预检结果表
 
 import { CompatBadge } from '@/shared/components/ui/StatusBadge';
 
@@ -37,7 +37,6 @@ export interface PreflightData {
 }
 
 export interface PreflightTableProps {
-  /** 预检结果数据 */
   data: PreflightData;
 }
 
@@ -45,7 +44,7 @@ export function PreflightTable(props: PreflightTableProps) {
   const { data } = props;
   const summary = data.summary;
   const items = data.items || [];
-  // 后端已补 disabled 计数时以 summary 为准，兼容旧响应按条目状态兜底统计
+  // 优先取后端 summary.disabled，旧响应缺少该字段时按条目状态兜底统计
   const disabledCount = summary.disabled ?? items.filter((it) => it.compat === 'disabled').length;
   return (
     <div className="mt-3">

@@ -1,4 +1,4 @@
-// 登录页面组件：渲染密码登录表单，登录成功后回跳来源地址
+// 登录页：校验管理密码并在成功后回跳到同源来源地址
 import { useEffect, useState, type FormEvent } from 'react';
 
 import { useSearchParams } from 'react-router';
@@ -30,7 +30,7 @@ export function LoginPage() {
     setError('');
     try {
       await request('/auth/login', { method: 'POST', body: { password } });
-      // 回跳地址按当前 origin 解析校验，剔除跨站与控制字符注入，仅保留同源站内路径
+      // 按当前 origin 解析 from，只保留同源且非登录页的站内地址，防止开放重定向
       const raw = params.get('from') || '';
       let target = `${ROUTER_BASENAME}${ROUTES.overview}`;
       if (raw) {
@@ -41,7 +41,7 @@ export function LoginPage() {
             target = url.pathname + url.search + url.hash;
           }
         } catch {
-          // 无法解析的回跳地址忽略并回退到概览页
+          // 无法解析的回跳地址忽略，回退到概览页
         }
       }
       window.location.assign(target);

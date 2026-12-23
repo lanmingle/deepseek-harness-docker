@@ -1,4 +1,4 @@
-// 右侧内嵌文本编辑器面板：展示并编辑父层共享草稿，支持快捷键保存与放大弹窗编辑
+// 右侧内嵌编辑器面板：受控展示父层共享草稿，支持快捷键保存与放大弹窗编辑
 import { useEffect, useState } from 'react';
 
 import { API_BASE } from '@/config/constants';
@@ -8,56 +8,34 @@ import { Textarea } from '@/shared/components/ui/Input';
 
 import { TextFileDialog } from './TextFileDialog';
 
+/** 内嵌编辑器属性；草稿与保存逻辑由父层标签容器持有，本组件仅受控展示并触发回调。 */
 export interface FileEditorPanelProps {
-  /** 正在编辑的文件绝对路径 */
   filePath: string;
-  /** 当前标签是否处于激活可见状态 */
   active: boolean;
-  /** 当前草稿内容 */
   content: string;
-  /** 是否正在读取文件内容 */
   loading: boolean;
-  /** 读取失败的中文错误信息 */
   loadError: string;
-  /** 草稿是否存在未保存修改 */
   dirty: boolean;
-  /** 是否正在保存 */
   saving: boolean;
-  /** 文件是否受保护（只读展示，不可修改） */
   readOnly: boolean;
-  /** 草稿内容变更回调。
-   * @param filePath 文件绝对路径
-   * @param content 新的文本内容
-   */
   onContentChange: (filePath: string, content: string) => void;
-  /** 保存草稿回调。
-   * @param filePath 文件绝对路径
-   */
   onSave: (filePath: string) => void;
-  /** 读取失败后重试回调。
-   * @param filePath 文件绝对路径
-   */
   onRetry: (filePath: string) => void;
-  /** 关闭当前标签回调。
-   * @param filePath 文件绝对路径
-   */
   onClose: (filePath: string) => void;
 }
 
-/** 渲染内嵌编辑器 FileEditorPanel 组件。
- * @param props 组件 Props 属性对象
- */
 export function FileEditorPanel(props: FileEditorPanelProps) {
   const { filePath, active, content, loading, loadError, dirty, saving, readOnly, onContentChange, onSave, onRetry, onClose } = props;
   const [expanded, setExpanded] = useState(false);
 
-  // 标签切走时收起放大弹窗，避免隐藏标签的弹窗仍悬浮在页面上
+  // 标签切走后自动收起放大弹窗，避免隐藏标签的弹窗仍悬浮在页面上
   useEffect(() => {
     if (!active) {
       setExpanded(false);
     }
   }, [active]);
 
+  // 仅激活标签响应 Ctrl/Cmd+S，保存条件与工具栏按钮禁用逻辑一致
   useEffect(() => {
     if (!active) {
       return;

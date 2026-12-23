@@ -1,4 +1,4 @@
-// 提供 Maven、npm、SSH、Git、pip、Docker 等本地工具默认配置的 CRUD、备份恢复与 SSH 密钥管理
+// 工具配置管理：内置与自定义配置档案的读写校验、历史备份恢复、SSH 公钥校验与密钥生成
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,17 +8,14 @@ import { getConfig, updateConfig, type CustomConfigMeta } from './config';
 import { HttpError } from './http-error';
 import { paths } from './paths';
 
-// 扩展工具配置档案定义文件路径（放在持久化数据卷内，编辑后立即生效，无需改代码）
-/** 返回扩展工具配置档案定义文件路径。
- * @returns 扩展定义文件绝对路径
- */
+/** 扩展档案定义文件位于数据卷的 tool-profiles.json，编辑后即时生效。 */
 const externalProfilesFile = (): string => path.join(paths.dataDir, 'tool-profiles.json');
 
-// 每个配置档案最多保留的历史备份份数（超出后删最旧）
+// 每个配置档案最多保留的历史备份份数，超出后删除最旧
 const MAX_BACKUPS_PER_KEY = 10;
-// 单个配置档案读取与写入的统一大小上限
+// 配置档案读取与写入共用的 5MB 大小上限
 const MAX_PROFILE_BYTES = 5 * 1024 * 1024;
-// 返回当前运行用户主目录，默认容器内为 /root
+// 当前运行用户主目录，容器内默认 /root
 const userHome = (): string => process.env.HOME || '/root';
 /** 展开路径开头的 ~ 为主目录。
  * @param p 原始路径
@@ -40,12 +37,10 @@ const normalizeCustomPaths = (inputPath: string, inputPaths?: string[]): string[
   const out: string[] = [];
   for (const raw of rawList) {
     const text = String(raw || '').trim();
-    // 空项跳过
     if (!text) {
       continue;
     }
     const expanded = expandHome(text);
-    // 文件路径必须为绝对路径
     if (!expanded.startsWith('/')) {
       throw new HttpError(400, '文件路径必须是绝对路径（以 / 开头）');
     }
@@ -54,13 +49,12 @@ const normalizeCustomPaths = (inputPath: string, inputPaths?: string[]): string[
       out.push(resolved);
     }
   }
-  // 至少需要一个有效路径
   if (!out.length) {
     throw new HttpError(400, '文件路径必须是绝对路径（以 / 开头）');
   }
   return out;
 };
-// 备份根目录（位于持久化数据卷内统一 backups/tool-configs 子目录）
+// 工具配置备份统一存放在数据卷的 backups/tool-configs 下
 const backupRoot = (): string => paths.toolBackupsDir;
 
 export interface ToolProfileDef {
@@ -68,7 +62,7 @@ export interface ToolProfileDef {
   group: string;
   name: string;
   path: string;
-  /** 该档案支持的全部候选路径（自动优先选取已存在的路径） */
+  /** 档案支持的全部候选路径，按顺序优先选用已存在项 */
   candidates: string[];
   syntax: string;
   hint: string;
@@ -76,21 +70,15 @@ export interface ToolProfileDef {
 
 // 内置档案种子定义：一个档案可声明多个候选路径，自动选用已存在的那个
 interface BuiltinProfileSeed {
-  /** 档案唯一键名 */
   key: string;
-  /** 分组名称 */
   group: string;
-  /** 展示名称 */
   name: string;
-  /** 候选路径列表（支持 ~ 展开） */
   paths: string[];
-  /** 语法类型 */
   syntax: string;
-  /** 页面提示文本 */
   hint: string;
 }
 
-/** 将种子定义解析为包含实际选用路径的档案定义。
+/** 将种子定义解析为档案定义：候选路径展开 ~ 后优先选用实际存在的路径。
  * @param seed 内置档案种子定义
  * @returns 解析后的档案定义
  */
@@ -179,7 +167,7 @@ const buildBuiltinProfiles = (): ToolProfileDef[] => {
     { key: 'pip-conf', group: 'Python', name: 'pip 配置 pip.conf', paths: pipPaths, syntax: 'ini', hint: 'pip 用户级配置（[global] 下 index-url 等；自动识别 ~/.config/pip/pip.conf、~/.pip/pip.conf 及 PIP_CONFIG_FILE）。' },
     { key: 'docker-config', group: 'Docker', name: 'Docker 客户端 config.json', paths: ['~/.docker/config.json'], syntax: 'json', hint: 'Docker 客户端镜像仓库认证与代理配置（JSON 格式保存前自动校验）。' },
   ];
-  // 合并 /data/tool-profiles.json 的自定义与覆盖定义，支持不改代码扩展新工具类型
+  // 合并 /data/tool-profiles.json 的自定义与覆盖定义，支持不改代码扩展工具类型
   for (const ext of readExternalProfileSeeds()) {
     const idx = seeds.findIndex((s) => s.key === ext.key);
     if (idx >= 0) {
@@ -217,7 +205,7 @@ export const resolveProfileKey = (key: string): { def: ToolProfileDef; isCustom:
   throw new HttpError(404, `未知配置档案: ${key}`);
 };
 
-// 按文件路径与修改时间缓存公钥指纹，避免每次读取档案重复 spawn ssh-keygen
+// 按路径、mtime 与 size 缓存公钥指纹，避免每次读取档案重复 spawn ssh-keygen
 const fingerprintCache = new Map<string, { mtimeMs: number; size: number; fingerprint: string }>();
 const readPubKeyFingerprint = (pubPath: string, st: fs.Stats): string => {
   const cached = fingerprintCache.get(pubPath);
@@ -254,7 +242,7 @@ export const readToolProfile = (key: string): Record<string, unknown> => {
   }
   const extra: Record<string, unknown> = {};
 
-  // SSH 目录类档案额外附带密钥文件列表、公钥指纹和 authorized_keys 行列表
+  // SSH 目录类档案附带密钥文件列表、公钥指纹与 authorized_keys 行列表
   if (key === 'ssh-config' || key === 'ssh-authorized') {
     const sshDir = path.join(userHome(), '.ssh');
     const pubKeys: { file: string; publicKey: string; fingerprint: string; privateExists: boolean }[] = [];
@@ -306,7 +294,7 @@ const backupBeforeWrite = (key: string, filePath: string): string => {
   const ts = new Date().toISOString().replace(/[:.]/g, '-') + '-' + Math.random().toString(36).slice(2, 5);
   const fileName = `${ts}.bak`;
   fs.copyFileSync(filePath, path.join(dir, fileName));
-  // 超量裁剪只保留最近 MAX_BACKUPS_PER_KEY 份备份
+  // 超量时只保留最近 MAX_BACKUPS_PER_KEY 份备份
   const files = fs.readdirSync(dir).filter((f) => f.endsWith('.bak')).sort();
   while (files.length > MAX_BACKUPS_PER_KEY) {
     const oldest = files.shift()!;
@@ -319,7 +307,7 @@ const preValidateContent = (def: ToolProfileDef, content: string): void => {
   if (Buffer.byteLength(content, 'utf8') > MAX_PROFILE_BYTES) {
     throw new HttpError(400, '配置内容超过 5MB 限制');
   }
-  // Git 配置先用 git config 对临时文件做真实语法校验，非法格式拒绝写入
+  // Git 配置先写入临时文件并用 git config 做真实语法校验，非法格式拒绝写入
   if (def.key === 'git-global' && content.trim()) {
     const tmp = path.join(os.tmpdir(), `gitconfig-check-${Date.now()}-${Math.random().toString(36).slice(2, 5)}.ini`);
     try {
@@ -335,7 +323,7 @@ const preValidateContent = (def: ToolProfileDef, content: string): void => {
       fs.rmSync(tmp, { force: true });
     }
   }
-  // JSON 类型配置保存前做 JSON.parse 校验
+  // JSON 类型配置保存前先做 JSON.parse 校验
   if (def.syntax === 'json' && content.trim()) {
     try { JSON.parse(content); } catch (e: unknown) { throw new HttpError(400, `JSON 格式错误: ${e instanceof Error ? e.message : String(e)}`); }
   }
@@ -345,7 +333,7 @@ export const saveToolProfile = (key: string, content: string): Record<string, un
   const { def } = resolveProfileKey(key);
   preValidateContent(def, content);
   const backup = backupBeforeWrite(key, def.path);
-  // 目标是软链时写入其真实目标，避免原子 rename 覆盖软链本身导致 /root 持久化链接失效
+  // 目标是软链时写入其真实目标，避免 rename 覆盖软链导致 /root 持久化链接失效
   let writePath = def.path;
   try {
     if (fs.lstatSync(def.path).isSymbolicLink()) {
@@ -353,16 +341,14 @@ export const saveToolProfile = (key: string, content: string): Record<string, un
     }
   } catch { }
   fs.mkdirSync(path.dirname(writePath), { recursive: true });
-  // 先写同目录临时文件再原子替换，避免写一半损坏
+  // 先写同目录临时文件再原子 rename，避免写一半损坏
   const tmpFile = `${writePath}.tmp-${process.pid}`;
   fs.writeFileSync(tmpFile, content, 'utf8');
   fs.renameSync(tmpFile, writePath);
 
     // SSH 目录与私钥严格设置权限位，避免 ssh 客户端拒绝使用
     if (def.path.includes('/.ssh/')) {
-      // 配置目录仅允许属主访问
       try { fs.chmodSync(path.dirname(writePath), 0o700); } catch { }
-      // 配置与密钥文件统一收紧为仅属主可读写
       try { fs.chmodSync(writePath, 0o600); } catch { }
       if (writePath !== def.path) {
         try { fs.chmodSync(def.path, 0o600); } catch { }
@@ -432,7 +418,7 @@ export const generateSshKeyPair = (comment?: string): Record<string, unknown> =>
   return { file: path.basename(pubFile), privateFile: path.basename(targetPriv), publicKey, fingerprint: (fp.stdout || '').trim() };
 };
 
-// 校验公钥行结构：算法白名单、标准 base64 与 SSH 线协议字段完整性
+// 校验公钥行：算法白名单、标准 base64 与 SSH 线协议字段完整性
 const isValidPublicKeyLine = (line: string): boolean => {
   if (!line || line.length > 16384) {
     return false;
@@ -495,7 +481,6 @@ export const addAuthorizedPublicKey = (publicKey: string): void => {
     throw new HttpError(400, '公钥格式不正确：需为合法的 ssh-ed25519 / ssh-rsa / ecdsa-sha2-nistp256|384|521 公钥');
   }
   const akFile = path.join(userHome(), '.ssh', 'authorized_keys');
-  // 读取现有授权公钥内容，文件不存在时按空处理
   const cur = fs.existsSync(akFile) ? fs.readFileSync(akFile, 'utf8') : '';
   const lines = cur.split('\n').map((l) => l.trim()).filter(Boolean);
   if (!lines.includes(line)) {
@@ -506,7 +491,6 @@ export const addAuthorizedPublicKey = (publicKey: string): void => {
 
 export const removeAuthorizedPublicKey = (index: number): void => {
   const akFile = path.join(userHome(), '.ssh', 'authorized_keys');
-  // 读取现有授权公钥内容，文件不存在时按空处理
   const cur = fs.existsSync(akFile) ? fs.readFileSync(akFile, 'utf8') : '';
   const rawLines = cur.split('\n');
   const nonEmpty: number[] = [];
@@ -566,7 +550,7 @@ export const updateCustomProfile = (id: string, patch: Partial<Pick<CustomConfig
     if (patch.note !== undefined) {
       item.note = String(patch.note);
     }
-    // 候选路径或单路径更新时重新规范化
+    // 更新路径时重新展开 ~ 并校验绝对路径
     if (patch.paths !== undefined || patch.path !== undefined) {
       const paths = normalizeCustomPaths(patch.path !== undefined ? String(patch.path) : item.path, patch.paths);
       item.path = paths[0];

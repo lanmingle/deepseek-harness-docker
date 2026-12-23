@@ -1,4 +1,4 @@
-// 输入框与多行文本框基础组件：统一边框、聚焦环与禁用态样式
+// 单行输入框与多行文本框基础组件：统一边框、聚焦环与禁用态样式
 import type { InputHTMLAttributes, TextareaHTMLAttributes } from 'react';
 
 import { tv } from 'tailwind-variants';
@@ -8,7 +8,6 @@ const inputStyles = tv({
 });
 
 interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
-  // 外部追加宽度或布局类名
   className?: string;
 }
 
@@ -18,7 +17,6 @@ export function Input(props: InputProps) {
 }
 
 interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
-  // 外部追加类名
   className?: string;
 }
 

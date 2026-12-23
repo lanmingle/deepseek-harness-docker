@@ -1,4 +1,4 @@
-// DSH 前端兼容处理：polyfill 注入、loopback 替换、launch token 解析与插件版本兼容判断
+// DSH 浏览器端兼容处理：注入 randomUUID polyfill、替换 loopback 判断、解析与脱敏 launch token，并判定插件版本兼容性
 import semver from 'semver';
 
 export const LOOPBACK_NEEDLE = 'isLoopbackHostname(pageLocation.hostname)';
@@ -38,6 +38,7 @@ export const extractLaunchToken = (text: string, customPattern?: string): string
   }
   let last: RegExpExecArray | null = null;
   let m: RegExpExecArray | null;
+  // 取最后一次匹配，避免日志回放中的旧 token 覆盖最新令牌
   while ((m = re.exec(text)) !== null) {
     last = m;
     if (m.index === re.lastIndex) {
@@ -74,7 +75,7 @@ export const maskTokenInLine = (line: string): string => {
   const configured = (process.env.DSH_TOKEN_QUERY_KEY || 'token').trim() || 'token';
   const keys = Array.from(new Set([configured, 'token'])).map(escapeRegExp).join('|');
   const patterns: RegExp[] = [
-    // JSON 或对象字面量形式："token":"xxx" 与 "token": "xxx"
+    // JSON 或对象字面量形式："token": "xxx"
     new RegExp(`(["'](?:${keys})["']\\s*:\\s*["'])(${tokenMaskValue})(["'])`, 'gi'),
     // 冒号形式：token: xxx 或 token: "xxx"
     new RegExp(`((?:^|[^A-Za-z0-9_-])(?:${keys})\\s*:\\s*["']?)(${tokenMaskValue})(["']?)`, 'gi'),
@@ -90,6 +91,7 @@ export const maskTokenInLine = (line: string): string => {
   return out;
 };
 
+/** 判断 DSH 版本是否满足插件声明范围；范围缺失、版本非法或解析异常均返回 null 表示未知。 */
 export const satisfiesDsh = (dshVersion: string, range: string | undefined): boolean | null => {
   if (!range || typeof range !== 'string' || !range.trim()) {
     return null;
@@ -122,6 +124,7 @@ export const requirementText = (meta: PkgMetaLike): string => {
   return '未声明 engines.dsh';
 };
 
+/** 判定插件对目标 DSH 版本的兼容状态；命中豁免版本优先返回 exempted，无法判定返回 unknown。 */
 export const classifyCompat = (dshVersion: string, meta: PkgMetaLike, exemptVersions?: string[]): { status: CompatStatus; requirement: string } => {
   if (exemptVersions && exemptVersions.includes(dshVersion)) {
     return { status: 'exempted', requirement: requirementText(meta) };

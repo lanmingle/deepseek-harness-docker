@@ -1,5 +1,5 @@
 #!/bin/sh
-# 构建期入口自检：模拟空卷覆盖、容器重建、复制失败与半残预装目录，验证预装恢复及 /root 持久化链接
+# 构建期入口门禁：以空卷、容器重建、mv/cp 失败与半残预装目录 6 个场景验证 docker-entrypoint.sh 的预装自愈与 /root 持久化
 set -eu
 
 export DATA_DIR=/tmp/e2e-entry-data
@@ -17,7 +17,7 @@ trap cleanup EXIT
 cleanup
 mkdir -p "$DATA_DIR" "$DSH_INSTALL_DIR" "$HOME"
 
-# 场景 1：全新空数据卷挂载，root 下有镜像初始配置，应迁移进数据卷
+# 场景 1：空数据卷首次启动，root 下镜像初始配置应迁入卷并建立软链
 echo 'image-initial-git' > "$HOME/.gitconfig"
 mkdir -p "$HOME/.mnemon"
 echo 'image-init-mnemon' > "$HOME/.mnemon/init.txt"
@@ -33,17 +33,17 @@ echo 'image-init-mnemon' > "$HOME/.mnemon/init.txt"
   grep -q "image-init-mnemon" "$HOME/.mnemon/init.txt"
 '
 
-# 场景 2：同一容器重启，写入持久数据后保持不变
+# 场景 2：同容器重启，已写入的持久数据保持不变
 echo 'user-updated-git' > "$HOME/.gitconfig"
 /usr/local/bin/docker-entrypoint.sh sh -c 'grep -q "user-updated-git" "$HOME/.gitconfig"'
 
-# 场景 3：关键场景——模拟删除旧容器后创建全新容器（HOME 重新出现镜像层的非链接默认文件/目录，挂载同一持久数据卷）
+# 场景 3：删除旧容器后重建并挂载同一数据卷（HOME 重现镜像层默认文件/目录），卷内用户数据必须优先
 rm -rf "$HOME"
 mkdir -p "$HOME/.mnemon"
 echo 'image-fresh-container-empty' > "$HOME/.gitconfig"
 echo 'stale-image-file' > "$HOME/.mnemon/keep-test.txt"
 rm -f "$HOME/.mnemon/user-real.txt"
-# 在卷内预置用户的真实持久数据文件
+# 卷内预置用户真实持久数据，用于验证不被镜像层同名内容覆盖
 mkdir -p "$DATA_DIR/home/.mnemon"
 echo 'user-real-mnemon-content' > "$DATA_DIR/home/.mnemon/user-real.txt"
 echo 'user-real-git-config' > "$DATA_DIR/home/.gitconfig"
@@ -56,7 +56,7 @@ echo 'user-real-git-config' > "$DATA_DIR/home/.gitconfig"
   grep -q "user-real-mnemon-content" "$HOME/.mnemon/user-real.txt"
 '
 
-# 场景 4：全新空卷但 root 下没有任何初始项，也能自动创建目录与文件并链接成功
+# 场景 4：全新空卷且 root 下无初始项，也应创建目录/文件并链接成功
 rm -rf "$DATA_DIR" "$HOME"
 mkdir -p "$HOME" "$DATA_DIR"
 /usr/local/bin/docker-entrypoint.sh sh -c '
@@ -66,8 +66,8 @@ mkdir -p "$HOME" "$DATA_DIR"
   test -d "$DATA_DIR/home/.mnemon"
 '
 
-# 构造 mv/cp 失败桩：mv 对涉及 $HOME 或 /root 的迁移一律失败（模拟跨设备 EXDEV），
-# cp 在 STUB_FAIL_CP=1 时对涉及 $HOME 的复制失败（模拟复制失败），其余调用透传真实命令
+# 构造 mv/cp 失败桩：mv 涉及 $HOME 或 /root 一律失败（模拟跨设备 EXDEV），
+# cp 在 STUB_FAIL_CP=1 时对涉及 $HOME 的复制失败，其余调用透传真实命令
 STUB_DIR="$(mktemp -d /tmp/e2e-entry-stub-XXXXXX)"
 REAL_MV="$(command -v mv)"
 REAL_CP="$(command -v cp)"
@@ -93,7 +93,7 @@ exec "$REAL_CP" "\$@"
 EOF
 chmod +x "$STUB_DIR/mv" "$STUB_DIR/cp"
 
-# 场景 5：迁移/复制失败时绝不删除源文件，入口必须非零退出且保留原文件原样
+# 场景 5：迁移/复制失败时入口必须非零退出，源文件原样保留且不遗留半成品目标
 rm -rf "$DATA_DIR" "$HOME"
 mkdir -p "$HOME" "$DATA_DIR"
 echo 'precious-git-config' > "$HOME/.gitconfig"
@@ -116,7 +116,7 @@ if [ -e "$DATA_DIR/home/.m2" ]; then
   exit 1
 fi
 
-# 场景 6：半残预装目录（仅有一个伪造的 bin.js，缺 package.json 等）应被完整原子替换为镜像预装副本
+# 场景 6：半残预装目录（仅伪造 bin.js、缺 package.json）须被镜像预装副本完整原子替换
 ver="$(cat /app/version | tr -d ' \r\n')"
 rm -rf "$DSH_INSTALL_DIR/$ver"
 fake_lib="$DSH_INSTALL_DIR/$ver/lib/node_modules/@deepseek-ai/dsh/lib"

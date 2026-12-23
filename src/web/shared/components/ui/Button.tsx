@@ -1,4 +1,4 @@
-// 通用按钮组件：使用 tailwind-variants 定义外观、尺寸与禁用状态变体
+// 通用按钮组件：基于 tailwind-variants 提供语气、尺寸与禁用态样式
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 
 import { tv } from 'tailwind-variants';
@@ -25,11 +25,8 @@ const buttonStyles = tv({
 });
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  // 按钮视觉语气变体
   variant?: 'primary' | 'secondary' | 'danger' | 'solidDanger' | 'ghost';
-  // 按钮尺寸变体
   size?: 'sm' | 'md';
-  // 按钮子节点内容
   children: ReactNode;
 }
 

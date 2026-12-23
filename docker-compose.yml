@@ -10,13 +10,15 @@ services:
         # APK_MIRROR: https://mirrors.huaweicloud.com/alpine
         # PIP_INDEX_URL: https://repo.huaweicloud.com/repository/pypi/simple
     # 镜像标签与预装 DSH 版本一致（DSH_VERSION 同时驱动构建参数与镜像 tag）
-    image: registry.lanaqi.com/containers/dsh-admin:${DSH_VERSION:-0.3.0-rc.4}
+    image: registry.lanaqi.com/ai/dsh-admin:${DSH_VERSION:-0.3.0-rc.4}
     container_name: dsh-admin
     ports:
       - "3080:3080"
     shm_size: "1gb"
     environment:
       TZ: Asia/Shanghai
+      # 默认不自动启动 DSH；需要容器启动后自动拉起时取消下一行注释
+      # DSH_AUTO_START: "true"
       # 设置后密码由环境变量托管；不设置则首次生成随机密码打印在 docker logs 中，支持页面改密
       # ADMIN_PASSWORD: "please-change-me"
     volumes:

@@ -1,4 +1,4 @@
-// 独立「运行日志」菜单页：加载历史日志并通过 SSE 实时追加，支持来源与关键字筛选、暂停滚动、清屏与下载
+// 运行日志页：加载最近历史日志并通过 SSE 实时追加，支持来源与关键字筛选、暂停滚动、清屏和下载
 import { useEffect, useRef, useState, type UIEvent } from 'react';
 
 import { API_BASE } from '@/config/constants';
@@ -45,14 +45,14 @@ export function LogsPage() {
     const pushLine = (item: LogLine): void => {
       setLines((prev) => [...prev.slice(-1999), item]);
     };
-    // 先拉取后端内存中的最近历史日志，SSE 先到的实时日志暂存后按 seq 去重合并
+    // 拉取最近历史日志；历史返回前经 SSE 到达的实时日志先暂存，返回后按 seq 去重合并
     const startClearSeq = clearSeqRef.current;
     request<RecentLogsPayload>('/logs/recent').then((r) => {
       if (cancelled) {
         return;
       }
       if (clearSeqRef.current !== startClearSeq) {
-        // 历史请求在途期间用户已清空显示：丢弃历史并直接进入实时追加模式
+        // 历史请求在途期间用户已清屏：丢弃历史结果，直接进入实时追加模式
         historyReady = true;
         pending.length = 0;
         return;
@@ -120,7 +120,7 @@ export function LogsPage() {
         }
         const seq = typeof d.seq === 'number' ? d.seq : undefined;
         if (historyReady) {
-          // 历史与已展示日志按 seq 游标去重，避免快照与 SSE 重叠区间重复
+          // 以已展示日志的最大 seq 为游标，丢弃与历史快照重叠的实时日志
           if (seq !== undefined && seq <= lastSeqRef.current) {
             return;
           }
@@ -129,7 +129,7 @@ export function LogsPage() {
         }
         seqRef.current += 1;
         const item: LogLine = { id: seqRef.current, seq, source: d.source || 'dsh', text: d.line };
-        // 历史尚未就绪时先暂存，待历史返回后按 seq 去重合并
+        // 历史尚未就绪时先暂存实时日志，待历史返回后统一合并
         if (!historyReady) {
           pending.push(item);
           return;
@@ -139,7 +139,7 @@ export function LogsPage() {
         }
         pushLine(item);
       } catch {
-        // 忽略非 JSON 格式的日志事件载荷
+        // 无法解析为 JSON 的日志事件直接忽略
       }
     });
     return () => {
@@ -160,7 +160,7 @@ export function LogsPage() {
   };
 
   const handlePauseChange = (checked: boolean): void => {
-    // 取消暂停时恢复自动吸底，暂停期间保留用户当前滚动位置
+    // 取消暂停时恢复自动吸底；暂停期间保留用户当前滚动位置
     if (!checked) {
       stickRef.current = true;
     }
@@ -168,7 +168,7 @@ export function LogsPage() {
   };
 
   const handleClear = (): void => {
-    // 记录清空代次使在途历史响应失效，并重置吸底状态
+    // 递增清屏代次使在途历史响应失效，并重新开启自动吸底
     clearSeqRef.current += 1;
     stickRef.current = true;
     setLines([]);

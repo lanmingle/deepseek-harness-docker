@@ -1,4 +1,4 @@
-// 构建期管理服务冒烟测试：校验打包产物、SPA 静态资源、登录鉴权、核心 API、默认环境与真实 PTY WebSocket
+// 构建期管理服务冒烟门禁：启动 dist/server/server.js，校验 SPA 静态资源、登录鉴权、核心 API、默认环境种子与真实 PTY WebSocket
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,7 +10,7 @@ const appDir = path.join(tmpRoot, 'app');
 fs.mkdirSync(appDir, { recursive: true });
 fs.writeFileSync(path.join(appDir, 'version'), '0.0.0-smoke');
 
-// 最小非空 seed 夹具：默认环境初始化后能拿到带标记依赖与 bundles 的 profile 清单
+// 最小非空 seed 夹具：让默认环境初始化出带标记依赖、bundles 与 smokeFixture 标记的 profile 清单
 const seedProfileDir = path.join(appDir, 'seed', 'profiles', 'web');
 fs.mkdirSync(path.join(seedProfileDir, 'node_modules'), { recursive: true });
 fs.writeFileSync(path.join(seedProfileDir, 'node_modules', '.keep'), '');
@@ -61,7 +61,7 @@ while (Date.now() < deadline) {
 if (!ready) { console.error('服务健康检查失败\n' + logs); await stop(1); }
 
 try {
-  // SPA 入口与静态 JS/CSS 资源必须真实可达（防 assetPrefix 或静态映射错误导致白屏）
+  // SPA 入口与入口 JS 必须真实可达，防止 assetPrefix 或静态映射错误导致白屏
   const indexRes = await fetch(`${base}/__admin/`);
   const indexHtml = await indexRes.text();
   if (!indexRes.ok || !indexHtml.includes('id="root"')) throw new Error(`SPA index.html 异常: ${indexRes.status}`);
@@ -73,7 +73,7 @@ try {
     const jsText = await jsRes.text();
     if (jsText.length < 100) throw new Error('入口 JS 内容异常过短: ' + src);
   }
-  // 入口样式必须真实存在且为编译后的 Tailwind 产物，防止 CSS 链路断掉导致无样式白屏
+  // 编译后的 Tailwind CSS 必须存在且内容有效，防止 CSS 链路断掉导致无样式白屏
   const cssHrefs = [...indexHtml.matchAll(/href="(\/__admin\/assets\/[^"]+\.css)"/g)].map((m) => m[1]);
   if (!cssHrefs.length) throw new Error('index.html 中未找到打包后的 CSS 引用: ' + indexHtml.slice(0, 300));
   for (const href of cssHrefs) {
@@ -112,7 +112,7 @@ try {
   if (!state.ok || !state.environments || state.environments.length === 0) throw new Error('state 接口返回异常');
   if (state.presetVersion !== '0.0.0-smoke') throw new Error('state.presetVersion 应为夹具版本 0.0.0-smoke，实际 ' + state.presetVersion);
 
-  // 默认环境必须由非空 seed 夹具初始化成功，并能读到夹具标记的插件清单
+  // 默认环境须由非空 seed 夹具初始化，插件清单能读到夹具标记的 smoke-fixture-plugin
   const defaultEnvId = state.environments[0].id;
   const pluginsPayload = await (await fetch(`${base}/__admin/api/plugins?envId=${encodeURIComponent(defaultEnvId)}`, { headers: { cookie } })).json();
   if (!pluginsPayload.ok || pluginsPayload.initialized !== true) {
@@ -127,7 +127,7 @@ try {
   const termTools = await (await fetch(`${base}/__admin/api/tool-configs`, { headers: { cookie } })).json();
   if (!termTools.ok || !Array.isArray(termTools.builtins) || termTools.builtins.length === 0) throw new Error('工具配置接口异常');
 
-  // 真实 PTY 终端端到端冒烟：建立 WebSocket -> attach -> 执行 echo -> 校验输出 -> kill 会话
+  // 真实 PTY 端到端门禁：带会话 Cookie 建立 WebSocket -> attach -> 执行 echo -> 校验输出 -> kill 会话
   await new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/__admin/api/terminal/ws`, { headers: { cookie } });
     let sid = '';

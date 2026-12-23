@@ -1,7 +1,7 @@
-// 字节、时间与运行时长等格式化纯函数工具集
+// 字节、时间与运行时长等纯函数格式化工具
 
 export const formatBytes = (bytes: number | null | undefined): string => {
-  // 空值统一显示占位横线
+  // 空值与 NaN 统一显示占位横线
   if (bytes === null || bytes === undefined || Number.isNaN(bytes)) {
     return '-';
   }
@@ -22,7 +22,7 @@ export const formatTime = (value: string | number | null | undefined): string =>
     return '-';
   }
   const d = new Date(value);
-  // 非法日期输入安全回退占位
+  // 非法日期回退为占位横线，避免输出 Invalid Date
   if (Number.isNaN(d.getTime())) {
     return '-';
   }

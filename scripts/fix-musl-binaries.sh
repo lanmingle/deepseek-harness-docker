@@ -1,7 +1,6 @@
 #!/bin/sh
-# 在 musl (Alpine) 环境中，按架构把 koffi 的 glibc 预编译二进制对齐为同包的 musl 版本，
-# 避免 gcompat 让 glibc 版 koffi.node 勉强 dlopen 后在 FFI 线程调用时触发 SIGABRT。
-# 采用同目录临时文件 + mv 原子替换，不修改被硬链接的 pnpm store 原始 blob。
+# 在 musl (Alpine) 中按架构用同包 musl 版 koffi.node 覆盖 glibc 预编译二进制：gcompat 下 glibc 版可勉强 dlopen，但 FFI 线程调用会触发 SIGABRT。
+# 采用同目录临时文件 + mv 原子替换，不原地改写被硬链接的 pnpm store 原始 blob。
 set -eu
 
 all_targets="$*"
@@ -10,7 +9,7 @@ trap 'rm -f "$tmp_list"' EXIT
 
 for target in "$@"; do
   [ -d "$target" ] || continue
-  # -L 兼容 pnpm 的软链布局；个别断链报错由 2>/dev/null 抑制，仍按已发现结果对齐
+  # -L 跟随 pnpm 软链布局；断链报错由 2>/dev/null 忽略，仍按已发现目录继续对齐
   find -L "$target" -type d -path "*/@koromix/koffi-*" 2>/dev/null >> "$tmp_list" || true
 done
 
@@ -18,7 +17,7 @@ fixed=0
 while IFS= read -r kdir; do
   [ -n "$kdir" ] || continue
   for pair in "musl_x64 linux_x64" "musl_arm64 linux_arm64"; do
-    # 拆分架构源目录与目标目录，缺失的架构自动跳过
+    # 每对先列 musl 源架构再列 linux 目标架构，缺失的架构自动跳过
     set -- $pair
     src="$kdir/$1/koffi.node"
     dst_dir="$kdir/$2"

@@ -1,4 +1,4 @@
-// 被测对象：src/server/config.ts 的默认配置、草稿原子提交、损坏恢复与原子写入
+// 被测对象：src/server/config.ts 的默认配置、草稿原子提交回滚、JSON 损坏备份恢复与原子写
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -66,7 +66,7 @@ describe('config', () => {
     updateConfig((c) => { c.registry = 'https://keep.example'; });
     const ref = getConfig();
     const diskBefore = fs.readFileSync(paths.configFile, 'utf8');
-    // 用同名目录占位模拟写入失败（跨平台，不依赖 chmod 权限）
+    // 用同名目录占位模拟写入失败，跨平台且不依赖 chmod 权限
     fs.rmSync(paths.configFile, { force: true });
     fs.mkdirSync(paths.configFile);
     expect(() => updateConfig((c) => { c.registry = 'https://lost.example'; })).toThrow();
@@ -74,7 +74,7 @@ describe('config', () => {
     expect(getConfig().registry).toBe('https://keep.example');
     expect(fs.statSync(paths.configFile).isDirectory()).toBe(true);
     expect(fs.readdirSync(tmpDir).filter((n) => n.startsWith('config.json.tmp-'))).toEqual([]);
-    // 恢复为普通文件以便断言原磁盘内容未被改写
+    // 目录占位还原为普通文件，断言原磁盘内容未被改写
     fs.rmdirSync(paths.configFile);
     fs.writeFileSync(paths.configFile, diskBefore, 'utf8');
     expect(fs.readFileSync(paths.configFile, 'utf8')).toBe(diskBefore);

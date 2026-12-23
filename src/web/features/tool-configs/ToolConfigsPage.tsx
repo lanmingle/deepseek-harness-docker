@@ -1,4 +1,4 @@
-// 独立「工具配置」菜单页：本地常用工具默认配置文件 CRUD、SSH 密钥管理、自定义配置登记与历史备份恢复
+// 工具配置页：内置配置文件编辑、SSH 密钥与 authorized_keys 管理、自定义配置登记及历史备份恢复
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { request } from '@/shared/api/client';
@@ -41,10 +41,7 @@ interface ProfileBackupItem {
   createdAt: string;
 }
 
-/** 有未保存修改时拦截浏览器关闭与刷新，并返回页面内放弃修改确认函数。
- * @param hasDirty 是否存在未保存修改
- * @returns 页面内确认函数，无修改时直接返回 true
- */
+/** 有未保存修改时注册 beforeunload 拦截关闭与刷新，并返回页面内放弃修改确认函数；无修改时直接返回 true。 */
 const useDirtyBlocker = (hasDirty: boolean): ((message?: string) => Promise<boolean>) => {
   useEffect(() => {
     if (!hasDirty) {
@@ -66,10 +63,7 @@ const useDirtyBlocker = (hasDirty: boolean): ((message?: string) => Promise<bool
   }, [hasDirty]);
 };
 
-/** 复制文本到剪贴板，非安全上下文或剪贴板 API 失败时回退到隐藏 textarea + execCommand。
- * @param text 待复制的文本
- * @returns 复制成功返回 true，失败返回 false
- */
+/** 复制文本到剪贴板：优先使用 Clipboard API，不可用或被拒时回退到隐藏 textarea 与 execCommand。 */
 const copyTextToClipboard = async (text: string): Promise<boolean> => {
   const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
   if (clipboard && typeof clipboard.writeText === 'function') {
@@ -77,7 +71,7 @@ const copyTextToClipboard = async (text: string): Promise<boolean> => {
       await clipboard.writeText(text);
       return true;
     } catch {
-      // 剪贴板 API 被拒绝或非安全上下文时继续尝试旧版复制方案
+      // Clipboard API 被拒绝或处于非安全上下文时继续尝试旧版复制方案
     }
   }
   try {
@@ -102,20 +96,15 @@ const copyTextToClipboard = async (text: string): Promise<boolean> => {
   }
 };
 
+/** 历史备份弹窗属性；打开时按 profileKey 加载备份，恢复成功后回调父层刷新。 */
 interface ProfileBackupsModalProps {
-  /** 当前工具配置档案标识 */
   profileKey: string;
-  /** 弹窗是否打开 */
   open: boolean;
-  /** 关闭弹窗回调 */
   onClose: () => void;
-  /** 备份恢复完成回调 */
   onRestored: () => Promise<void>;
 }
 
-/** 渲染历史备份列表弹窗 ProfileBackupsModal 组件。
- * @param props 组件 Props 属性对象
- */
+/** 历史备份弹窗：列出最近备份，支持覆盖恢复（恢复前自动备份当前内容）与永久删除。 */
 export function ProfileBackupsModal(props: ProfileBackupsModalProps) {
   const { profileKey, open, onClose, onRestored } = props;
   const [items, setItems] = useState<ProfileBackupItem[]>([]);
@@ -229,17 +218,14 @@ export function ProfileBackupsModal(props: ProfileBackupsModalProps) {
   );
 }
 
-/** 打开 SSH 配置编辑器回调类型 */
 type OpenSshConfigHandler = (key: string) => void;
 
+/** SSH 密钥面板属性；onOpenSshConfig 用于跳转到内置 ssh-config 档案。 */
 interface SshKeyManagerPanelProps {
-  /** 切换到 SSH 配置档案的回调 */
   onOpenSshConfig: OpenSshConfigHandler;
 }
 
-/** 渲染 SSH 密钥与授权公钥管理面板 SshKeyManagerPanel 组件。
- * @param props 组件 Props 属性对象
- */
+/** SSH 密钥管理面板：生成 ED25519 密钥对、复制公钥并管理 authorized_keys。 */
 export function SshKeyManagerPanel(props: SshKeyManagerPanelProps) {
   const { onOpenSshConfig } = props;
   const [detail, setDetail] = useState<ToolProfileDetail | null>(null);
@@ -400,8 +386,6 @@ export function SshKeyManagerPanel(props: SshKeyManagerPanelProps) {
   );
 }
 
-/** 渲染工具配置页 ToolConfigsPage 组件。
- */
 export function ToolConfigsPage() {
   const [tab, setTab] = useState<'builtin' | 'ssh' | 'custom'>('builtin');
   const [builtins, setBuiltins] = useState<ToolProfileMeta[]>([]);
@@ -415,6 +399,7 @@ export function ToolConfigsPage() {
   const [customDialog, setCustomDialog] = useState<CustomDialogState>({ open: false, name: '', path: '', note: '' });
   const [customSaving, setCustomSaving] = useState(false);
   const [removingCustomId, setRemovingCustomId] = useState<string | null>(null);
+  // 记录详情请求代次，快速切换档案时丢弃旧档案的过期响应
   const detailSeqRef = useRef(0);
 
   const isDirty = Boolean(detail) && content !== (detail?.content ?? '');
@@ -474,7 +459,7 @@ export function ToolConfigsPage() {
     setSaving(true);
     try {
       await request(`/tool-configs/save/${encodeURIComponent(saveKey)}`, { method: 'PUT', body: { content: saveContent } });
-      // 保存成功仅把基线内容更新为已保存文本，保存期间的新输入继续保持未保存状态
+      // 保存成功只把基线内容更新为提交时的文本，保存期间的新输入仍保持未保存状态
       setDetail((prev) => (prev && prev.key === saveKey ? { ...prev, content: saveContent, exists: true } : prev));
       showToast('配置已保存', 'success');
       await loadLists();
@@ -486,6 +471,7 @@ export function ToolConfigsPage() {
   }, [detail, content, detailLoading, saving, loadLists]);
 
   useEffect(() => {
+    // 仅内置配置页且无弹窗打开时响应 Ctrl/Cmd+S 保存，避免与其他界面快捷键冲突
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') {
         return;

@@ -1,4 +1,4 @@
-// 插件版本豁免授予与撤销弹窗：按精确版本键管理 compatibility.json 豁免记录
+// 插件版本豁免弹窗：按「包名@精确版本 + DSH 精确版本」管理 compatibility.json 豁免记录
 import { useEffect, useState } from 'react';
 
 import { request } from '@/shared/api/client';
@@ -25,7 +25,7 @@ export function PluginExemptDialog(props: PluginExemptDialogProps) {
   const [submitting, setSubmitting] = useState(false);
   const [revokingKey, setRevokingKey] = useState<string | null>(null);
 
-  // 依赖收窄到名称/版本/目标 DSH 版本：列表刷新产生新 item 对象时不会重置正在输入的内容
+  // 只依赖名称、版本与目标 DSH 版本，列表刷新生成新 item 对象时不会重置正在输入的内容
   useEffect(() => {
     if (!item) {
       setKeyInput('');

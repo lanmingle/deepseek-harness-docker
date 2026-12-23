@@ -1,4 +1,4 @@
-// DSH 子进程管理：启停与串行生命周期队列、状态广播、launch token 捕获与结构化日志缓冲
+// DSH 子进程管理：串行生命周期队列、启停与状态广播、launch token 捕获、日志缓冲与写盘轮转
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -44,6 +44,7 @@ const CLOSE_FLUSH_WAIT_MS = 300;
 
 let lifecycleQueue: Promise<unknown> = Promise.resolve();
 
+/** 将 DSH 启停等生命周期操作串行排队执行：前序失败不阻塞后续任务，并透传本次任务结果。 */
 export const enqueueLifecycle = <T>(fn: () => Promise<T>): Promise<T> => {
   const next = lifecycleQueue.then(fn, fn);
   lifecycleQueue = next.then(() => undefined, () => undefined);
@@ -66,7 +67,7 @@ const openLogStream = (): void => {
     }
     logWrittenBytes = fs.existsSync(paths.dshLogFile) ? fs.statSync(paths.dshLogFile).size : 0;
     logStream = fs.createWriteStream(paths.dshLogFile, { flags: 'a' });
-    // 监听写入流错误（如磁盘写满或卷只读），避免未捕获 error 事件使管理进程退出
+    // 监听写入流 error（如磁盘写满或卷只读），避免未捕获异常使管理进程退出
     logStream.on('error', (err) => {
       console.error('[manager] DSH 日志写入流异常:', err.message);
       logStream = null;
@@ -148,7 +149,7 @@ export const getToken = (): { token: string | null; source: string | null } => {
   if (launchToken) {
     return { token: launchToken, source: tokenSource || 'log' };
   }
-  // 上次日志探针未命中后的短窗口内跳过重复同步读取，降低页面请求开销
+  // 上次日志探针未命中后的短窗口内跳过重复同步读取，降低页面轮询开销
   if (Date.now() - tokenFileCheckedAt < 3000) {
     return { token: null, source: null };
   }
@@ -190,13 +191,13 @@ const pollReady = async (child: ChildProcess): Promise<void> => {
       }
       if (status < 500) {
         if (status === 401 && !getToken().token) {
-          // DSH 先开 HTTP 端口再打印 launch token URL，最多额外等 8 秒让 token 写入日志
+          // DSH 先监听 HTTP 端口再打印 launch token URL，最多额外等 8 秒让 token 写入日志
           const tokenDeadline = Date.now() + 8000;
           while (Date.now() < tokenDeadline && proc === child && isProcessAlive(child) && !stoppingIntentional && !getToken().token) {
             await new Promise((r) => setTimeout(r, 300));
           }
           if (!getToken().token) {
-            // 401 且无 token 不算就绪，继续轮询直至超时
+            // 401 且拿不到 token 时不算就绪，继续轮询直至超时
             await new Promise((r) => setTimeout(r, 1000));
             continue;
           }
@@ -268,9 +269,9 @@ export const startProcessNow = async (opts: StartProcessOptions): Promise<void> 
 
   // V8 堆上限通过 node argv 传入，避免 NODE_OPTIONS 污染 DSH 派生的插件子进程
   const heapMb = parseHeapMb();
-  // 由入口文件上溯 5 级到版本程序根再拼 bin（<ver>/bin），可执行软链实际位于该目录
+  // 由入口文件上溯 5 级得到版本程序根并拼 bin 目录（<ver>/bin），可执行软链位于该处
   const computedBinDir = path.resolve(path.dirname(opts.entryJs), '..', '..', '..', '..', '..', 'bin');
-  // 优先采用由入口路径推导的版本根 bin，仅在其不存在且调用方显式传入 binDir 时才采用传入值
+  // 优先采用入口路径推导的 bin 目录，仅在其不存在且调用方显式传入 binDir 时回退
   const binDir = !fs.existsSync(computedBinDir) && opts.binDir ? opts.binDir : computedBinDir;
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -301,7 +302,7 @@ export const startProcessNow = async (opts: StartProcessOptions): Promise<void> 
 
   const lineBuffers: Record<'stdout' | 'stderr', string> = { stdout: '', stderr: '' };
   const handleChunk = (level: 'stdout' | 'stderr', chunk: Buffer): void => {
-    // 与上次残留拼接后再按换行拆分，避免跨 chunk 断行破坏日志与 launch token 捕获
+    // 拼接上次残留后按换行拆分，避免跨 chunk 断行破坏日志与 launch token 捕获
     lineBuffers[level] += chunk.toString('utf8');
     const parts = lineBuffers[level].split('\n');
     lineBuffers[level] = parts.pop() ?? '';
@@ -312,7 +313,7 @@ export const startProcessNow = async (opts: StartProcessOptions): Promise<void> 
     }
   };
   const flushLineBuffers = (): void => {
-    // 进程退出时冲刷尚未以换行结尾的尾部残留
+    // 进程退出时冲刷未以换行结尾的尾部残留
     for (const level of ['stdout', 'stderr'] as const) {
       if (lineBuffers[level].trim()) {
         pushDshLine(lineBuffers[level], level, child);
@@ -411,6 +412,7 @@ export const startProcessNow = async (opts: StartProcessOptions): Promise<void> 
   }
 };
 
+/** 等待子进程 close 事件完成 stdio 冲刷，超时（300ms）后继续，避免关闭流程卡死。 */
 const waitForCloseFlush = async (p: ChildProcess): Promise<void> => {
   if (closedChildren.has(p)) {
     return;
@@ -455,7 +457,6 @@ const signalChild = (p: ChildProcess, signal: NodeJS.Signals): void => {
       process.kill(-p.pid, signal);
       return;
     } catch {
-      // 进程组信号失败时回退单进程信号
     }
   }
   try {
@@ -522,7 +523,7 @@ export const stopProcessNow = async (): Promise<void> => {
     finishTimer.unref();
   });
   if (isProcessAlive(p)) {
-    // 未确认退出：保留 proc 句柄阻止拉起新实例，由人工排查残留进程
+    // 未确认退出时保留 proc 句柄，阻止拉起新实例并交由人工排查残留进程
     const message = `DSH 进程未能在 10 秒内终止（pid=${p.pid ?? '未知'}），已保留进程句柄并阻止启动新实例`;
     state = 'error';
     httpReady = false;

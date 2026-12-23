@@ -1,26 +1,19 @@
-// 左侧目录树组件：懒加载子目录、展开折叠缓存、并发请求合并与失败重试
+// 左侧目录树组件：懒加载子目录、缓存已加载节点、合并并发请求并支持失败重试
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { request } from '@/shared/api/client';
 import type { FileEntry, FileListPayload } from '@/shared/types';
 
+/** 目录树属性；currentPath 为右侧正在浏览的目录，refreshKey 递增时清空缓存整树重载。 */
 export interface DirectoryTreeProps {
-  /** 当前右侧正在浏览的目录绝对路径 */
   currentPath: string;
-  /** 选中某个目录时触发的回调。
-   * @param dirPath 被选中的目录绝对路径
-   */
   onSelect: (dirPath: string) => void;
-  /** 外部刷新计数器，递增时强制重新加载树缓存 */
   refreshKey: number;
 }
 
 interface TreeNodeProps {
-  /** 当前节点完整目录路径 */
   nodePath: string;
-  /** 当前节点显示名称 */
   name: string;
-  /** 当前缩进层级深度 */
   depth: number;
   expandedMap: Record<string, boolean>;
   dirsMap: Record<string, FileEntry[]>;
@@ -88,16 +81,13 @@ const TreeNode = (props: TreeNodeProps) => {
   );
 };
 
-/** 渲染目录树 DirectoryTree 组件。
- * @param props 组件 Props 属性对象
- */
 export function DirectoryTree(props: DirectoryTreeProps) {
   const { currentPath, onSelect, refreshKey } = props;
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({ '/': true });
   const [dirsMap, setDirsMap] = useState<Record<string, FileEntry[]>>({});
   const [loadingList, setLoadingList] = useState<string[]>([]);
   const [errorsMap, setErrorsMap] = useState<Record<string, string>>({});
-  // 子目录缓存、在途 Promise 与请求代次保存在 ref 中，使 loadDirs 引用稳定并可合并并发请求
+  // 子目录缓存、在途 Promise 与请求代次存入 ref，使 loadDirs 引用稳定并可合并并发请求
   const cacheRef = useRef<Record<string, FileEntry[]>>({});
   const inflightRef = useRef<Record<string, Promise<void>>>({});
   const seqRef = useRef<Record<string, number>>({});
@@ -110,6 +100,7 @@ export function DirectoryTree(props: DirectoryTreeProps) {
     if (!force && inflight) {
       return inflight;
     }
+    // 递增该目录的请求代次，使更早发出的在途响应在返回时被忽略
     const seq = (seqRef.current[dirPath] || 0) + 1;
     seqRef.current[dirPath] = seq;
     setLoadingList((prev) => (prev.includes(dirPath) ? prev : [...prev, dirPath]));
@@ -135,7 +126,7 @@ export function DirectoryTree(props: DirectoryTreeProps) {
           return;
         }
         const message = e instanceof Error ? e.message : String(e);
-        // 加载失败不缓存空数组，改为记录错误信息供节点内展示并重试
+        // 加载失败不缓存空数组，记录错误信息供节点展示重试入口
         delete cacheRef.current[dirPath];
         setDirsMap((prev) => {
           if (!(dirPath in prev)) {
@@ -158,7 +149,7 @@ export function DirectoryTree(props: DirectoryTreeProps) {
   }, []);
 
   const reloadAll = useCallback((paths: string[]): void => {
-    // 递增全部在途请求代次使其结果被忽略，再清空缓存重拉根目录、当前祖先与已展开目录
+    // 先递增全部在途请求代次使其结果失效，再清空缓存并重载根目录、当前祖先与已展开目录
     const nextSeq: Record<string, number> = {};
     for (const key of Object.keys(seqRef.current)) {
       nextSeq[key] = seqRef.current[key] + 1;
@@ -183,11 +174,11 @@ export function DirectoryTree(props: DirectoryTreeProps) {
       return next;
     });
     reloadAll([...ancestors, ...expandedPaths]);
-    // 仅 refreshKey 变化时整树重置重载；currentPath 变化由下方增量展开逻辑处理
+    // 仅在 refreshKey 变化时重置整棵树；currentPath 变化由下方增量展开逻辑处理
   }, [refreshKey, reloadAll]);
 
   useEffect(() => {
-    // 当前浏览目录变化时自动展开其祖先链并确保加载（在途请求与缓存会合并重复调用）
+    // 当前目录变化时自动展开祖先链并按需加载，缓存与在途请求会合并重复调用
     const ancestors = buildAncestors(currentPath || '/');
     setExpandedMap((prev) => {
       let changed = false;
@@ -266,10 +257,7 @@ export function DirectoryTree(props: DirectoryTreeProps) {
   );
 }
 
-/** 根据绝对路径生成包含根目录在内的全部祖先目录路径数组。
- * @param target 目标目录绝对路径
- * @returns 从根目录到目标目录的祖先路径数组
- */
+/** 生成包含根目录与目标目录自身在内的祖先目录路径链。 */
 const buildAncestors = (target: string): string[] => {
   const clean = target.replace(/\/+$/, '') || '/';
   const parts = clean.split('/').filter(Boolean);

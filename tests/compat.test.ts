@@ -1,4 +1,4 @@
-// 被测对象：src/server/compat.ts 的注入、loopback 替换、token 解析/脱敏与兼容判断
+// 被测对象：src/server/compat.ts 的 crypto.randomUUID polyfill 注入、loopback 替换、launch token 解析/脱敏与 semver 兼容判定
 import { describe, it, expect, afterEach } from '@rstest/core';
 
 import { injectIntoHead, replaceLoopback, extractLaunchToken, LOOPBACK_NEEDLE, classifyCompat, satisfiesDsh, maskToken, maskTokenInLine, DEFAULT_TOKEN_RE_SOURCE } from '../src/server/compat';

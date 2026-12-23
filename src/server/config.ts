@@ -1,4 +1,4 @@
-// 全局配置读写：管理 /data/config.json、默认值合并、损坏恢复与原子持久化
+// 全局配置读写：管理 /data/config.json 的默认值合并、字段校验、损坏恢复与原子持久化
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -17,7 +17,7 @@ export interface CustomConfigMeta {
   id: string;
   name: string;
   path: string;
-  /** 可选的多个候选路径（按顺序优先选用已存在的文件） */
+  /** 可选多个候选路径，按顺序优先选用已存在的文件 */
   candidatePaths?: string[];
   note: string;
   createdAt: string;
@@ -70,7 +70,7 @@ export const readJsonSafe = <T>(file: string, fallback: T): T => {
 
 let cached: { dir: string; config: AppConfig } | null = null;
 
-// 校验加密哈希格式，避免损坏或伪造的字段被当作有效密码哈希保留
+// 校验 scrypt 哈希格式，避免损坏或伪造字段被当作有效密码哈希保留
 const isValidPasswordHash = (value: unknown): value is string => {
   if (typeof value !== 'string') {
     return false;
@@ -178,7 +178,7 @@ const cleanupStaleConfigTmpFiles = (): void => {
   }
 };
 
-// 落盘损坏备份并回读校验，备份失败时抛错由上层保持原文件不动
+// 写入损坏备份并回读校验，备份失败时抛错以保持原文件不动
 const backupCorruptConfig = (file: string, text: string): string => {
   const backup = `${file}.corrupt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   fs.writeFileSync(backup, text, { encoding: 'utf8', flag: 'wx' });
@@ -215,7 +215,7 @@ export const reloadConfig = (): AppConfig => {
       cached = { dir: paths.dataDir, config: cfg };
       return cfg;
     }
-    // 读取 IO 异常（如 EACCES/EISDIR）不覆盖原文件，直接向上抛出
+    // 读取 IO 异常（如 EACCES/EISDIR）不覆盖原文件，直接上抛
     throw e;
   }
   let cfg: AppConfig;
@@ -232,9 +232,9 @@ export const reloadConfig = (): AppConfig => {
   if (!parseFailed) {
     cfg = normalizeConfig(parsed as Partial<AppConfig>);
   } else {
-    // 损坏文件先可靠备份，备份失败会抛错且不触碰原文件
+    // 解析失败时先可靠备份损坏文件，备份失败会抛错且不触碰原文件
     backupCorruptConfig(file, text);
-    // 解析失败时沿用同目录上次有效内存配置，避免环境元数据被直接清空
+    // 沿用同目录上次有效内存配置，避免环境元数据被清空
     const base = cached && cached.dir === paths.dataDir ? structuredClone(cached.config) : createDefaultConfig();
     cfg = normalizeConfig(base);
     atomicWriteJson(file, cfg);
@@ -243,16 +243,9 @@ export const reloadConfig = (): AppConfig => {
   return cfg;
 };
 
-export const saveConfig = (): void => {
-  if (!cached) {
-    return;
-  }
-  atomicWriteJson(paths.configFile, cached.config);
-};
-
 export const updateConfig = (mutator: (cfg: AppConfig) => void): AppConfig => {
   const current = getConfig();
-  // 在草稿副本上执行修改，写盘成功后再一次性回写缓存对象，失败时内存与磁盘保持一致
+  // 在草稿副本上修改，写盘成功后再一次性回写缓存，失败时内存与磁盘保持一致
   const draft = structuredClone(current);
   mutator(draft);
   const next = normalizeConfig(draft);

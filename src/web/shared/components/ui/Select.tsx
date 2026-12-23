@@ -1,4 +1,4 @@
-// 下拉选择基础组件：与 Input 保持一致的视觉边框与聚焦态
+// 下拉选择基础组件：与 Input 保持统一的边框、聚焦环与内边距风格
 import type { SelectHTMLAttributes } from 'react';
 
 import { tv } from 'tailwind-variants';
@@ -8,7 +8,6 @@ const selectStyles = tv({
 });
 
 interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement> {
-  // 外部宽度类名
   className?: string;
 }
 

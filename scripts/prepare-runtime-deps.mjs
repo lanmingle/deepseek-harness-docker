@@ -1,5 +1,5 @@
-// 构建期运行依赖裁剪：按根 package.json 声明的后端运行包计算依赖闭包，
-// 从 npm ci 安装产物中删除前端打包库（react、xterm、zustand 等）与无关条目，保证版本与 package-lock 一致
+// 构建期运行依赖裁剪：从根 package.json 声明的后端运行包出发计算依赖闭包，删除 react、xterm、zustand 等前端打包库与无关条目，
+// 保留条目沿用 npm ci 与 package-lock 的安装版本
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -18,7 +18,7 @@ for (const name of keepRoots) {
   }
 }
 
-// 计算需保留的顶层 node_modules 闭包；若有传递依赖未提升到顶层直接失败，避免误删后运行时缺包
+// 广度优先计算需保留的顶层 node_modules 闭包；传递依赖未提升到顶层直接失败，避免误删后运行时缺包
 const needed = new Set();
 const pending = [...keepRoots];
 while (pending.length > 0) {
@@ -39,7 +39,7 @@ while (pending.length > 0) {
   }
 }
 
-// 删除闭包外的顶层条目（含未使用的 @scope 子包、.bin 与锁元数据文件）
+// 删除闭包外的顶层条目，包括未使用的 @scope 子包、.bin 与锁元数据文件
 let removed = 0;
 for (const entry of fs.readdirSync(modulesDir, { withFileTypes: true })) {
   const name = entry.name;
@@ -69,7 +69,7 @@ for (const name of needed) {
   }
 }
 
-// 逐一真实加载运行包，验证裁剪后的依赖闭包完整可用
+// 逐个真实加载运行包，确认裁剪后的依赖闭包可加载可用
 const requireFromRoot = createRequire(path.join(rootDir, 'package.json'));
 for (const name of keepRoots) {
   try {

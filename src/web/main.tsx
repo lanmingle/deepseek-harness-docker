@@ -1,4 +1,4 @@
-// React 应用浏览器唯一入口：挂载路由树、全局反馈宿主与全局样式
+// 浏览器端唯一入口：挂载路由树、全局错误边界、反馈宿主与全局样式
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 

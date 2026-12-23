@@ -1,4 +1,4 @@
-// 被测对象：src/server/auth.ts 的密码校验（含异步 scrypt）、会话生命周期与 Cookie 属性
+// 被测对象：src/server/auth.ts 的 scrypt 密码哈希校验、ADMIN_PASSWORD 环境托管、会话生命周期与 Cookie 属性
 import fs from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import os from 'node:os';

@@ -1,4 +1,4 @@
-// 单个 PTY 终端视图组件：封装 xterm 实例、可见时连接、尺寸同步与重连恢复
+// 单个 PTY 终端视图：封装 xterm 实例、可见时连接、尺寸同步与重连恢复
 import { useEffect, useRef } from 'react';
 
 import { FitAddon } from '@xterm/addon-fit';
@@ -6,18 +6,13 @@ import { Terminal } from '@xterm/xterm';
 
 import { useI18n } from '@/shared/i18n';
 
+/** 终端视图属性；sessionId 为空时新建 PTY，收到 ready 后回填并用于后续重连。 */
 interface TerminalViewProps {
-  /** 终端标签唯一键 */
   tabKey: string;
-  /** 已绑定的后端 PTY 会话 ID（新建时为空，收到 ready 后回填） */
   sessionId: string | null;
-  /** 新建会话时的初始工作目录 */
   cwd: string;
-  /** 是否当前可见标签 */
   visible: boolean;
-  /** 后端返回 ready 会话 ID 回调 */
   onReady: (tabKey: string, sessionId: string, cwd: string) => void;
-  /** 终端进程退出回调 */
   onExit: (tabKey: string) => void;
 }
 
@@ -33,9 +28,6 @@ interface TerminalMessage {
   message?: string;
 }
 
-/** 渲染单个终端视图 TerminalView 组件。
- * @param props 组件 Props 属性对象
- */
 export function TerminalView(props: TerminalViewProps) {
   const { tabKey, sessionId, cwd, visible, onReady, onExit } = props;
   const { t } = useI18n();
@@ -47,7 +39,7 @@ export function TerminalView(props: TerminalViewProps) {
   const callbacksRef = useRef({ onReady, onExit });
   const actionsRef = useRef<TerminalActions | null>(null);
 
-  // 外部会话 ID、目录与回调变更同步到 ref，避免渲染期写入被旧 prop 回退
+  // 将外部传入的会话 ID、目录与回调同步到 ref，供长生命周期 WebSocket 回调读取最新值
   useEffect(() => {
     sessionRef.current = sessionId;
   }, [sessionId]);
@@ -93,7 +85,7 @@ export function TerminalView(props: TerminalViewProps) {
     };
 
     const connect = (): void => {
-      // 未可见、连接中或已有活动连接时不重复建立 WebSocket
+      // 不可见、正在连接或已有活动连接时不重复建立 WebSocket
       if (disposed || !visibleRef.current || connecting) {
         return;
       }
@@ -101,7 +93,7 @@ export function TerminalView(props: TerminalViewProps) {
       if (existing && (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)) {
         return;
       }
-      // 容器尺寸为 0 时不连接，等待可见且布局完成后再初始化会话
+      // 容器尺寸为 0 时暂不连接，等可见且布局完成后再初始化会话
       const dims = proposeDims();
       if (!dims) {
         return;
@@ -141,17 +133,19 @@ export function TerminalView(props: TerminalViewProps) {
           const isNewSession = !sessionRef.current;
           sessionRef.current = msg.id;
           exited = false;
+          // 新建会话清空本地启动输出；重连已有会话先重置终端，再等待服务端缓冲重放，避免画面重复
           if (isNewSession) {
             term.clear();
           } else {
-            // 重连已有会话时先重置本地终端，再等待服务端缓冲重放，避免画面重复
             term.reset();
           }
           callbacksRef.current.onReady(tabKey, msg.id, msg.cwd || cwdRef.current);
           fitAndSendResize();
         } else if (msg.type === 'output' && msg.data && (msg.id === sessionRef.current || !msg.id)) {
+          // 只写入当前会话或未带会话 ID 的输出，忽略旧会话残留消息
           term.write(msg.data);
         } else if (msg.type === 'exit') {
+          // 退出后清空本地会话 ID，等待用户手动重连重建会话
           exited = true;
           sessionRef.current = null;
           term.write('\r\n\x1b[33m[会话已退出，可点击页面上方「重连当前会话」重新启动终端]\x1b[0m\r\n');
@@ -177,14 +171,14 @@ export function TerminalView(props: TerminalViewProps) {
     };
 
     const fitAndSendResize = (): void => {
-      // 隐藏标签不发 resize，也不触发首次连接
+      // 隐藏标签不适配尺寸，也不触发首次连接
       if (disposed || !visibleRef.current) {
         return;
       }
       try {
         fit.fit();
       } catch {
-        // 容器暂不可见或尺寸异常时 fit 可能失败，等待下次可见性变化重试
+        // 容器暂不可见或尺寸异常时 fit 可能抛错，等待下次可见性变化重试
       }
       const dims = proposeDims();
       if (!dims) {
@@ -229,6 +223,7 @@ export function TerminalView(props: TerminalViewProps) {
         observer.disconnect();
       }
       disposable.dispose();
+      // 卸载时先解绑回调再关闭连接，避免触发断开提示
       const socket = wsRef.current;
       wsRef.current = null;
       if (socket) {
@@ -242,7 +237,7 @@ export function TerminalView(props: TerminalViewProps) {
     };
   }, [tabKey]);
 
-  // 可见性切换：首次可见才连接，切回可见时立即适配尺寸并把 cols/rows 同步给 PTY
+  // 可见性切换：首次可见才建立连接，切回可见时立即适配尺寸并把 cols/rows 同步给 PTY
   useEffect(() => {
     visibleRef.current = visible;
     if (!visible) {

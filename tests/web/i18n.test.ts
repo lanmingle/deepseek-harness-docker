@@ -1,4 +1,4 @@
-// 被测对象：i18n 中文字典完整性（固定语言对象、状态枚举、菜单动态键与缺键兜底）
+// 被测对象：中文 i18n 字典完整性（固定 zh 对象、状态枚举、四字菜单键、非空键值与缺键回退）
 import { describe, expect, it } from '@rstest/core';
 
 import { MESSAGES, useI18n } from '@/shared/i18n';

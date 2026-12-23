@@ -1,4 +1,4 @@
-// 被测对象：src/server/terminal.ts 的终端 WebSocket 升级鉴权、错误帧存活、超大帧隔离与终止单次 exit 通知
+// 被测对象：src/server/terminal.ts 的 WebSocket 升级鉴权、畸形帧 error 隔离、超大帧关闭与 terminateSession 单次 exit 通知
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
@@ -86,7 +86,7 @@ const openProbe = (cookie: string): Promise<Probe> => {
     ws.once('open', () => {
       opened = true;
       ws.off('error', onEarlyError);
-      // 连接打开后的错误由 close 事件与断言处理，避免未监听的 error 事件导致进程退出
+      // 打开后的错误统一由 close 事件与断言处理，避免未监听的 error 事件导致进程退出
       ws.on('error', () => { });
       resolve({
         ws,
@@ -169,7 +169,7 @@ beforeEach(async () => {
     try {
       pathname = new URL(req.url || '/', 'http://admin.local').pathname;
     } catch {
-      // 非法 URL 按未知路径拒绝
+      // 无法解析的 URL 保持未知路径并按 404 拒绝
     }
     if (pathname !== '/__admin/api/terminal/ws') {
       socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');

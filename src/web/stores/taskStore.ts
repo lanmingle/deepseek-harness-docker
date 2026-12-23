@@ -1,4 +1,4 @@
-// 全局后台任务进度弹窗、重试上下文与任务刷新通知的 zustand store
+// 全局后台任务进度弹窗、安装重试上下文与任务列表刷新通知 store
 import { create } from 'zustand';
 
 interface InstallContext {

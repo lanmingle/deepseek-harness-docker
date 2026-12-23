@@ -1,4 +1,4 @@
-// DSH 反向代理：launch token 自动换 Cookie、页面注入、响应头清洗与 WebSocket 转发
+// DSH 反向代理：清理上游响应头、注入页面脚本、替换 loopback 判断、launch token 自动换 Cookie 与 WebSocket 转发
 import http from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
@@ -17,33 +17,27 @@ export const proxyStats = {
   loopbackCheckedScripts: 0,
 };
 
-/** 清洗上游响应头：剔除逐跳头与 set-cookie 等字段。
+/** 清洗上游响应头：剔除逐跳头、set-cookie、HSTS 与 content-length，必要时同时剔除 content-encoding。
  * @param raw 上游响应头集合
  * @param extraSkip 额外需要剔除的头名
  * @param stripEncoding 为 true 时同时剔除 content-encoding（仅响应体被改写时使用）
  * @returns 清洗后的响应头对象
  */
 const cleanUpstreamHeaders = (raw: http.IncomingHttpHeaders | Headers, extraSkip: string[] = [], stripEncoding = true): Record<string, string | string[]> => {
-  // 清洗后的响应头集合
   const out: Record<string, string | string[]> = {};
-  // 需要剔除的逐跳头与编码头名称集合
+  // 剔除逐跳头、set-cookie、HSTS 与 content-length；响应体被改写时再去掉 content-encoding
   const skip = new Set([
     'content-length', 'connection', 'keep-alive', 'transfer-encoding',
     'upgrade', 'proxy-connection', 'set-cookie', 'strict-transport-security', ...extraSkip.map((s) => s.toLowerCase()),
   ]);
-  // 透传分支保留原始 content-encoding，只有响应体被解码改写时才剔除
   if (stripEncoding) {
     skip.add('content-encoding');
   }
-  // 统一转成键值对数组并收窄取值类型
   const entries: [string, string | string[] | undefined][] = raw instanceof Headers
     ? Array.from(raw.entries()).map(([k, v]): [string, string] => [k, String(v)])
     : Object.entries(raw);
-  // 遍历响应头并过滤跳转头字段
   for (const [k, v] of entries) {
-    // 统一转成小写头名
     const lk = k.toLowerCase();
-    // 跳过黑名单内或空值的头字段
     if (skip.has(lk) || v === undefined) {
       continue;
     }
@@ -74,7 +68,6 @@ export const normalizeLocation = (loc: string | undefined): string | undefined =
       return (u.pathname || '/') + u.search + u.hash;
     }
   } catch {
-    // 解析失败时原样返回
   }
   return loc;
 };
@@ -148,7 +141,7 @@ proxy.on('proxyRes', (proxyRes, req, res) => {
   }
   const setCookie = rawHeaders['set-cookie'] ? sanitizeCookies(rawHeaders['set-cookie'] as string[]) : undefined;
 
-  // 204/304 与 HEAD 响应不写 body：仅回写头并排空上游流
+  // 204/304 与 HEAD 响应不写 body，只回写响应头并排空上游流
   const isHead = String(req.method || '').toUpperCase() === 'HEAD';
   if (status === 204 || status === 304 || isHead) {
     const hs = cleanUpstreamHeaders(rawHeaders, [], false);
@@ -228,7 +221,7 @@ proxy.on('proxyRes', (proxyRes, req, res) => {
       proxyStats.loopbackReplacedCount += r.replaced;
       out = r.replaced > 0 ? Buffer.from(r.code, 'utf8') : joined;
     }
-    // 改写后的响应体已解码为明文，剔除 content-encoding 并回写新的 content-length
+    // 响应体已解码为明文，剔除 content-encoding 并回写新的 content-length
     const hs = cleanUpstreamHeaders(rawHeaders);
     if (setCookie) {
       hs['set-cookie'] = setCookie;
@@ -304,6 +297,7 @@ export const handlePageRequest = async (req: IncomingMessage, res: ServerRespons
 
   let finalRes = first;
   if (first.status === 401) {
+    // 401 时等待 launch token 写入日志，再携带 token 重试一次以换取 DSH 会话 Cookie
     let tokenInfo = getToken();
     if (!tokenInfo.token) {
       const waitDeadline = Date.now() + 6000;
@@ -336,7 +330,7 @@ export const handlePageRequest = async (req: IncomingMessage, res: ServerRespons
       hs['set-cookie'] = sanitizeCookies(setCookies);
     }
     const rawLoc = hs['location'];
-    // 将 location 头统一收窄为单个字符串或空值，再用与 proxyRes 相同的规则规范化
+    // 将 location 头收窄为单个字符串或空值，再按与 proxyRes 相同的规则规范化
     const locHeader = Array.isArray(rawLoc) ? rawLoc[0] : rawLoc;
     const loc = normalizeLocation(locHeader);
     if (loc) {

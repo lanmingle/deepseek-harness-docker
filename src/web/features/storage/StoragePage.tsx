@@ -1,4 +1,4 @@
-// 独立「存储管理」菜单页：展示磁盘与各数据目录占用明细、管理备份恢复与备份清理（垃圾清理由设置页承担）
+// 存储管理页：展示磁盘与各数据目录占用明细，管理备份恢复与备份清理
 import { useCallback, useEffect, useState } from 'react';
 
 import { request } from '@/shared/api/client';
@@ -12,7 +12,7 @@ import { confirmAction, showToast } from '@/stores/feedbackStore';
 import { useSystemStore } from '@/stores/systemStore';
 import { useTaskStore } from '@/stores/taskStore';
 
-// 备份原因码到中文文案的映射，未知原因码原样回退展示
+// 备份原因码到中文文案的映射，未知原因码原样展示
 const BACKUP_REASON_LABEL: Record<string, string> = {
   'delete-env': '删除环境',
   'reset-data': '重置数据',

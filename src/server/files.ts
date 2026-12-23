@@ -1,4 +1,4 @@
-// 提供容器内文件与文件夹的浏览、读写、重命名、新建、删除、上传与下载能力
+// 容器文件管理：路径解析与受保护目录校验、目录浏览、文本读写、新建、重命名、删除与上传
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -6,13 +6,13 @@ import { HttpError } from './http-error';
 import { paths as appPaths } from './paths';
 import { moveDir } from './versions';
 
-// 禁止删除、重命名或写入的容器系统根目录前缀，防止误操作破坏运行环境
+// 禁止写入、重命名或删除的系统根目录前缀，防止误操作破坏运行环境
 const PROTECTED_SYSTEM_ROOTS = ['/usr', '/bin', '/sbin', '/lib', '/lib64', '/etc', '/proc', '/sys', '/dev', '/boot', '/run', '/app'];
 // 在线文本编辑与写入共用的最大字节数（5MB）
 const MAX_EDIT_BYTES = 5 * 1024 * 1024;
 // 单目录列表最多返回的条目数，超出后截断并标记 truncated
 const MAX_LIST_ENTRIES = 5000;
-// 符号链接跟进的跳数上限，防止循环链接导致解析失控
+// 跟进符号链接的最大跳数，防止循环链接导致解析失控
 const MAX_SYMLINK_HOPS = 32;
 
 /** 生成当前受保护的数据托管目录列表（兼容默认 /data 与自定义 DATA_DIR）。
@@ -63,7 +63,7 @@ const protectedCandidates = (full: string): string[] => {
     }
   };
   push(lexical);
-  // 逐段扫描路径并跟进遇到的每个符号链接（含指向不存在目标的悬空链接），最多 MAX_SYMLINK_HOPS 跳
+  // 逐段扫描路径并跟进遇到的所有符号链接（含悬空链接），最多 MAX_SYMLINK_HOPS 跳
   let hops = 0;
   let probePath = lexical;
   while (hops < MAX_SYMLINK_HOPS) {
@@ -105,7 +105,7 @@ const protectedCandidates = (full: string): string[] => {
       break;
     }
   }
-  // 向上找到最近存在的祖先做 realpath，再拼回尚不存在的尾段，拦截经由符号链接的真实路径绕过
+  // 向上找到最近存在的祖先做 realpath，再拼回不存在的尾段，拦截经由符号链接的真实路径绕过
   let probe = lexical;
   const tail: string[] = [];
   while (!fs.existsSync(probe)) {
@@ -120,7 +120,7 @@ const protectedCandidates = (full: string): string[] => {
     const real = path.resolve(fs.realpathSync(probe), ...tail);
     push(real);
   } catch {
-    // 路径解析失败时仅使用词法候选，后续文件操作会按原有错误逻辑处理
+    // 路径解析失败时仅保留词法候选，后续文件操作按原有错误处理
   }
   return candidates;
 };
@@ -267,7 +267,7 @@ export const listDirectory = (inputPath: string): { path: string; parent: string
       let isDir = lst.isDirectory();
       let size = lst.size;
       const mtime = lst.mtime;
-      // 符号链接尝试解析其指向的目标类型，目标不存在时保留链接自身信息
+      // 符号链接尝试解析目标类型，目标不存在时保留链接自身信息
       if (isSymlink) {
         try { const target = fs.statSync(full); isDir = target.isDirectory(); size = isDir ? 0 : target.size; } catch { }
       }
@@ -294,7 +294,7 @@ export const readTextFile = (inputPath: string): { path: string; content: string
     throw new HttpError(400, '文件超过 5MB，请使用下载功能而不是在线编辑');
   }
   const buf = fs.readFileSync(full);
-  // 检查前 8KB 是否包含 NUL 字节以识别二进制文件
+  // 前 8KB 含 NUL 字节视为二进制文件，拒绝在线文本编辑
   if (buf.subarray(0, 8192).includes(0)) {
     throw new HttpError(400, '二进制文件不支持在线文本编辑，请使用下载');
   }
@@ -309,7 +309,7 @@ export const writeTextFile = (inputPath: string, content: string, onlyNew = fals
     throw new HttpError(400, '文本内容超过 5MB 限制');
   }
   if (onlyNew) {
-    // 仅新建模式使用内核级 O_EXCL 原子创建，同时拦截已存在文件与悬空软链
+    // 仅新建模式使用 O_EXCL 原子创建（wx），同时拦截已存在文件与悬空软链
     fs.mkdirSync(path.dirname(full), { recursive: true });
     try {
       fs.writeFileSync(full, content, { encoding: 'utf8', flag: 'wx' });
@@ -322,7 +322,7 @@ export const writeTextFile = (inputPath: string, content: string, onlyNew = fals
     const st = fs.lstatSync(full);
     return { path: full, size: bytes, mtime: st.mtime.toISOString() };
   }
-  // 写出前先解析符号链接真实目标，再对真实目标做乐观锁校验与原子替换
+  // 写出前解析符号链接真实目标，再对真实目标做乐观锁校验与原子替换
   const writePath = resolveWriteTarget(full);
   if (expectedMtime !== undefined) {
     let cur: fs.Stats;
@@ -344,7 +344,6 @@ export const writeTextFile = (inputPath: string, content: string, onlyNew = fals
 
 export const makeDirectory = (parentPath: string, name: string): { path: string } => {
   const cleanName = String(name || '').trim();
-  // 名称必须非空且不能包含分隔符或目录跳转
   if (!cleanName || cleanName === '.' || cleanName === '..' || /[/\\]/.test(cleanName)) {
     throw new HttpError(400, `非法文件夹名称: ${name}`);
   }
@@ -405,7 +404,7 @@ export const deleteFileEntries = (inputPaths: string[]): { succeeded: string[]; 
 
 export const saveUploadedFiles = async (dirPath: string, files: { filename: string; data: Uint8Array }[]): Promise<string[]> => {
   const dir = resolveSafePath(dirPath);
-  // 允许直接上传到工作目录根内部，其余受保护目录（/data 根、系统根与托管子目录）仍拒绝
+  // 允许直接上传到工作目录根内部；/data 根、系统根与托管子目录仍拒绝
   assertProtectedTarget(dir, '上传写入', true);
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
     throw new HttpError(400, `上传目标不是有效目录: ${dir}`);

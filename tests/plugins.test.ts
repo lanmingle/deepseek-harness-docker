@@ -1,4 +1,4 @@
-// 被测对象：src/server/plugins.ts 的清单读写、快照回滚、豁免校验、错误提取与构建审批
+// 被测对象：src/server/plugins.ts 的 manifest/bundles 读写、快照回滚、豁免校验、错误分析与构建脚本审批
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -91,7 +91,7 @@ describe('plugins helpers', () => {
       changes: [
         { name: 'dsh-remote', enabled: false, kind: 'third-party' },
         { name: '@vfvrpq/dsh-file-explorer', enabled: true, kind: 'third-party' },
-        // 不传 kind 时也必须依据服务端 protection 集拒绝禁用核心组件
+        // 未传 kind 时也必须按服务端 protectedNames 拒绝禁用核心组件
         { name: '@deepseek-ai/dsh-web-app', enabled: false },
       ],
       protectedNames: ['@deepseek-ai/dsh-web-app'],
@@ -111,7 +111,7 @@ describe('plugins helpers', () => {
     expect(r.reasons['ghost-plugin']).toBe('插件未安装或不存在');
     expect(getBundles(readManifest(home)!)).toEqual(before);
 
-    // 服务层传入合法可选集合时，不在集合内的依赖同样拒绝启用
+    // availableNames 不含的依赖同样视为未安装并拒绝启用
     writeManifest(home, { dependencies: { 'dep-only': '1.0.0' }, dsh: { profile: { bundles: [] } } });
     const r2 = setToggleBundles({ home: home, changes: [{ name: 'dep-only', enabled: true }], protectedNames: [], availableNames: ['other-plugin'] });
     expect(r2.rejected).toContain('dep-only');
@@ -203,7 +203,7 @@ describe('plugins helpers', () => {
     expect(failures).toEqual([]);
     expect(fs.readFileSync(existing, 'utf8')).toBe(original);
     expect(fs.existsSync(missing)).toBe(false);
-    // 不应残留临时文件
+    // 恢复后不残留 .restore-tmp-* 临时文件
     expect(fs.readdirSync(prof).some((name) => name.includes('.restore-tmp-'))).toBe(false);
 
     const dirPath = path.join(home, 'restore-to-dir');

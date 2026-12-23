@@ -1,4 +1,4 @@
-// npm 源查询：获取 DSH 与插件版本元数据、限容缓存结果并筛选兼容版本
+// npm 源查询：拉取并缓存 DSH 与插件版本元数据，支持磁盘缓存回退与兼容版本筛选
 import fs from 'node:fs';
 
 import semver from 'semver';
@@ -29,7 +29,7 @@ const cache = new Map<string, { at: number; data: Packument }>();
 
 const putPackumentCache = (key: string, data: Packument): void => {
   const now = Date.now();
-  // 先淘汰已过期条目，再按插入顺序淘汰最旧项，控制 192MB 堆内的缓存上限
+  // 先淘汰过期条目，再按插入顺序淘汰最旧项，控制 192MB 堆内的缓存上限
   for (const [k, v] of cache) {
     if (now - v.at >= PACKUMENT_CACHE_TTL_MS) {
       cache.delete(k);
@@ -61,7 +61,7 @@ export const fetchPackument = async (pkg: string, registry?: string, force = fal
   const key = `${reg}|${pkg}`;
   const hit = cache.get(key);
   if (!force && hit && Date.now() - hit.at < PACKUMENT_CACHE_TTL_MS) {
-    // 命中后重新插入到队尾，使 Map 插入顺序符合 LRU 语义
+    // 命中后移到队尾，使 Map 插入顺序符合 LRU 语义
     cache.delete(key);
     cache.set(key, hit);
     return hit.data;
@@ -139,7 +139,7 @@ export const listDshRemoteVersions = async (force = false) => {
       prerelease: Boolean(semver.prerelease(v)),
     }));
     const savedAt = Date.now();
-    // 将拉取结果写入数据卷缓存文件，供后续默认读取与重启后复用
+    // 结果写入数据卷缓存文件，供后续默认读取与重启后复用
     try {
       fs.mkdirSync(paths.cacheDir, { recursive: true });
       fs.writeFileSync(paths.remoteVersionsCacheFile, JSON.stringify({ savedAt, distTags: tags, versions: all }, null, 2), 'utf8');
@@ -147,7 +147,7 @@ export const listDshRemoteVersions = async (force = false) => {
     return { distTags: tags, versions: all, error: null, fromCache: false, cachedAt: new Date(savedAt).toISOString() };
   } catch (e) {
     const message = (e instanceof Error ? e.message : String(e)) || String(e);
-    // 远端失败但本地有有效磁盘缓存时保留旧缓存内容返回，避免离线环境丢版本列表
+    // 远端失败但存在磁盘缓存时回退旧数据，避免离线环境丢失版本列表
     if (diskCache) {
       return {
         distTags: diskCache.distTags || {},
