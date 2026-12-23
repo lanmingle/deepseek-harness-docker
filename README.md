@@ -1,4 +1,4 @@
-# DSH 管理版镜像说明
+# DSH 管理
 
 本镜像将 `@deepseek-ai/dsh` 的 `dsh web` 工作台打包为可通过浏览器直接使用的容器服务，内置 Hono 管理后端与 React 19 中文管理前端，提供登录框鉴权、多版本程序管理、多环境数据管理、插件管理、双栏文件管理、CLI 终端与本地工具配置管理，并内置六大语言核心工具链、Chromium 浏览器、中文字体、kubectl 与 Helm。镜像构建标签与预装 DSH 版本保持一致。
 
@@ -78,7 +78,7 @@ docker compose down
 - 文件管理：左侧懒加载目录树，右侧上方文件列表，右侧下方多标签内嵌编辑器与共享草稿的弹窗编辑器；支持新建、重命名、移动、上传、下载、受保护项只读与「打开终端」指定目录打开终端。
 - 终端命令：多标签交互式 Bash 终端，支持标签跨路由保留、仅可见标签连接与尺寸校正、关闭标签通过 REST 接口终止会话并保留空白终端、断线重连缓冲回放与 5 分钟空闲回收。
 - 工具配置：Maven、npm、SSH、Git、pip、Docker 配置编辑与历史恢复，SSH 密钥管理，自定义配置文件 CRUD（移除登记不删磁盘文件）；镜像默认未运行 `sshd`，`authorized_keys` 仅在自建 `sshd` 时用于登录鉴权。
-- 插件管理：插件安装、卸载、启停、升降级、批量操作、跨环境同步（先预览后执行）、构建审批、版本豁免与安全模式，默认预装 15 个第三方插件且不含 `dshmarket`。
+- 插件管理：插件安装、卸载、启停、升降级、批量操作、跨环境同步（先预览后执行）、构建审批、版本豁免与安全模式，默认预装 15 个第三方插件。
 - 运行日志：实时日志、关键字筛选、来源筛选、暂停滚动、清空显示（不回填已清空历史）与完整日志下载。
 - 系统设置：默认收起的子菜单组，包含「常规设置」（npm 源与公开前缀）、「数据清理」（6 项清理动作：运行日志、插件诊断日志、安装临时目录、目标环境 `pnpm prune`、包缓存 `store prune` 与未引用版本）、「账号安全」（改密与退出）三个四字子菜单。
 
@@ -127,7 +127,7 @@ docker compose down
 | `PIP_INDEX_URL` | `https://repo.huaweicloud.com/repository/pypi/simple` | pip 与 uv 默认包源 |
 | `EXTRA_APK_PACKAGES` | 无 | 额外追加安装的 apk 包名列表 |
 
-默认预装的 15 个插件包名以 Dockerfile `ARG DSH_PLUGINS` 为唯一权威（不含 `dshmarket`；默认不写死版本号，构建时解析最新版并以精确版本写入种子 `package.json`）：
+默认预装的 15 个插件包名以 Dockerfile `ARG DSH_PLUGINS` 为唯一权威（默认不写死版本号，构建时解析最新版并以精确版本写入种子 `package.json`）：
 
 - `dsh-mobile-plugin`、`dsh-better-sidebar`、`billion-context`、`ds-harness-remote`
 - `@vfvrpq/dsh-file-explorer`、`@xmanrui/dsh-im`、`dsh-browser`、`dsh-browser-cdp`
