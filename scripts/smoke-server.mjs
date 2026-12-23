@@ -1,4 +1,4 @@
-// 构建期管理服务冒烟测试：校验打包产物、SPA 静态资源、登录鉴权、核心 API 与真实 PTY WebSocket
+// 构建期管理服务冒烟测试：校验打包产物、SPA 静态资源、登录鉴权、核心 API、默认环境与真实 PTY WebSocket
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,13 +8,25 @@ const port = Number(process.env.SMOKE_PORT) || 39080;
 const tmpRoot = fs.mkdtempSync('/tmp/smoke-server-');
 const appDir = path.join(tmpRoot, 'app');
 fs.mkdirSync(appDir, { recursive: true });
-fs.writeFileSync(path.join(appDir, 'version'), '0.3.0-rc.4');
+fs.writeFileSync(path.join(appDir, 'version'), '0.0.0-smoke');
+
+// 最小非空 seed 夹具：默认环境初始化后能拿到带标记依赖与 bundles 的 profile 清单
+const seedProfileDir = path.join(appDir, 'seed', 'profiles', 'web');
+fs.mkdirSync(path.join(seedProfileDir, 'node_modules'), { recursive: true });
+fs.writeFileSync(path.join(seedProfileDir, 'node_modules', '.keep'), '');
+fs.writeFileSync(path.join(seedProfileDir, 'package.json'), JSON.stringify({
+  name: 'smoke-profile',
+  dependencies: { 'smoke-fixture-plugin': '1.0.0' },
+  dsh: { profile: { bundles: ['smoke-fixture-plugin'] } },
+  smokeFixture: true,
+}, null, 2));
 
 const publicDir = path.resolve('dist/public');
 const env = {
   ...process.env,
   APP_DIR: appDir,
   DATA_DIR: path.join(tmpRoot, 'data'),
+  DSH_INSTALL_DIR: path.join(tmpRoot, 'dsh-install'),
   PUBLIC_DIR: publicDir,
   PORT: String(port),
   DSH_PORT: '39979',
@@ -61,10 +73,18 @@ try {
     const jsText = await jsRes.text();
     if (jsText.length < 100) throw new Error('入口 JS 内容异常过短: ' + src);
   }
-  const cssMatch = indexHtml.match(/href="(\/__admin\/assets\/[^"]+\.css)"/);
-  if (cssMatch) {
-    const cssRes = await fetch(base + cssMatch[1]);
-    if (!cssRes.ok) throw new Error('CSS 静态资源返回非 200: ' + cssRes.status + ' url=' + cssMatch[1]);
+  // 入口样式必须真实存在且为编译后的 Tailwind 产物，防止 CSS 链路断掉导致无样式白屏
+  const cssHrefs = [...indexHtml.matchAll(/href="(\/__admin\/assets\/[^"]+\.css)"/g)].map((m) => m[1]);
+  if (!cssHrefs.length) throw new Error('index.html 中未找到打包后的 CSS 引用: ' + indexHtml.slice(0, 300));
+  for (const href of cssHrefs) {
+    const cssRes = await fetch(base + href);
+    if (!cssRes.ok) throw new Error('CSS 静态资源返回非 200: ' + cssRes.status + ' url=' + href);
+    const contentType = cssRes.headers.get('content-type') || '';
+    if (!contentType.includes('text/css')) throw new Error('CSS 静态资源 content-type 非 text/css: ' + contentType + ' url=' + href);
+    const cssText = await cssRes.text();
+    if (cssText.length < 500 || !(cssText.includes('.bg-brand') || cssText.includes('.border-line'))) {
+      throw new Error('CSS 内容未通过编译产物校验（长度不足或缺少品牌/边框选择器）: url=' + href + ' len=' + cssText.length);
+    }
   }
 
   for (const route of ['/login', '/versions', '/environments', '/files', '/terminal', '/tool-configs']) {
@@ -90,6 +110,16 @@ try {
 
   const state = await (await fetch(`${base}/__admin/api/state`, { headers: { cookie } })).json();
   if (!state.ok || !state.environments || state.environments.length === 0) throw new Error('state 接口返回异常');
+  if (state.presetVersion !== '0.0.0-smoke') throw new Error('state.presetVersion 应为夹具版本 0.0.0-smoke，实际 ' + state.presetVersion);
+
+  // 默认环境必须由非空 seed 夹具初始化成功，并能读到夹具标记的插件清单
+  const defaultEnvId = state.environments[0].id;
+  const pluginsPayload = await (await fetch(`${base}/__admin/api/plugins?envId=${encodeURIComponent(defaultEnvId)}`, { headers: { cookie } })).json();
+  if (!pluginsPayload.ok || pluginsPayload.initialized !== true) {
+    throw new Error('默认环境插件列表未初始化: ' + JSON.stringify({ ok: pluginsPayload.ok, initialized: pluginsPayload.initialized }));
+  }
+  const fixturePlugin = (pluginsPayload.plugins || []).find((p) => p.name === 'smoke-fixture-plugin');
+  if (!fixturePlugin) throw new Error('插件列表缺少种子夹具标记插件 smoke-fixture-plugin');
 
   const filesList = await (await fetch(`${base}/__admin/api/files/list?path=${encodeURIComponent(tmpRoot)}`, { headers: { cookie } })).json();
   if (!filesList.ok || !Array.isArray(filesList.entries)) throw new Error('文件列表接口异常');
@@ -133,7 +163,7 @@ try {
     ws.on('error', (err) => { clearTimeout(timer); reject(err); });
   });
 
-  console.log('[smoke-server] 后端打包产物、SPA 页面与静态资源路由、文件与配置 API 冒烟测试全部通过');
+  console.log('[smoke-server] 后端打包产物、SPA 页面与静态资源路由、默认环境种子与插件 API 冒烟测试全部通过');
   await stop(0);
 } catch (e) {
   console.error('[smoke-server] 冒烟测试失败:', e.message);

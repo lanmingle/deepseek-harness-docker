@@ -1,18 +1,18 @@
 // 后台整体布局：左侧四字对齐一级菜单（系统设置子菜单默认收起）与右侧内容区
 import { useEffect, useState } from 'react';
 
-import { NavLink, Outlet, useNavigate } from 'react-router';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { tv } from 'tailwind-variants';
 
 import { ROUTES } from '@/config/constants';
 import { request } from '@/shared/api/client';
 import { useI18n } from '@/shared/i18n';
-import { showToast } from '@/stores/feedbackStore';
+import { confirmAction, showToast } from '@/stores/feedbackStore';
 import { useSystemStore } from '@/stores/systemStore';
 import { useTaskStore } from '@/stores/taskStore';
 
 import { Button } from '../ui/Button';
-import { FeedbackHost } from '../ui/FeedbackHost';
+import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { DshStateBadge } from '../ui/StatusBadge';
 import { TaskLogModal } from './TaskLogModal';
 
@@ -20,9 +20,7 @@ const navLinkStyles = tv({
   base: 'flex items-center w-full text-left px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors',
   variants: {
     active: {
-      /** true 分支样式 */
       true: 'bg-blue-50 text-blue-700',
-      /** false 分支样式 */
       false: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
     },
   },
@@ -64,6 +62,7 @@ export function AppLayout() {
   // 系统设置子菜单默认收起，点击父菜单才展开
   const [settingsOpen, setSettingsOpen] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
 
   useEffect(() => {
     void fetchState();
@@ -86,18 +85,27 @@ export function AppLayout() {
   }, [fetchState, notifyTasksChanged]);
 
   const handleRestart = async (): Promise<void> => {
+    const confirmed = await confirmAction({ title: '重启 DSH 服务', message: '确认重启 DSH 服务？重启期间工作台将短暂中断。' });
+    if (!confirmed) {
+      return;
+    }
     try {
       await request('/dsh/restart', { method: 'POST' });
       showToast('正在重启 DSH 服务', 'success');
-      setTimeout(() => { void fetchState(); }, 500);
+      void fetchState();
     } catch (e: unknown) {
       showToast(e instanceof Error ? e.message : String(e), 'error');
     }
   };
 
   const handleLogout = async (): Promise<void> => {
-    await request('/auth/logout', { method: 'POST' });
-    navigate(ROUTES.login, { replace: true });
+    try {
+      await request('/auth/logout', { method: 'POST' });
+    } catch {
+      // 会话已失效时忽略登出接口错误，仍然回到登录页
+    } finally {
+      navigate(ROUTES.login, { replace: true });
+    }
   };
 
   const curEnv = status?.environments.find((e) => e.id === status.currentEnvId);
@@ -116,7 +124,7 @@ export function AppLayout() {
             </NavLink>
           ))}
           <div>
-            <button type="button" onClick={() => setSettingsOpen(!settingsOpen)} className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer text-left">
+            <button type="button" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(!settingsOpen)} className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer text-left">
               <span>{t('settings')}</span>
               <span className="text-xs text-slate-400 w-4 text-center">{settingsOpen ? '▾' : '▸'}</span>
             </button>
@@ -133,7 +141,7 @@ export function AppLayout() {
         </nav>
         <div className="p-3 border-t border-line text-xs text-slate-500">
           <div>预装版本 {status?.presetVersion || '-'}</div>
-          <div className="mt-0.5">单实例模式 · 端口 {String(status?.envInfo?.port ?? 3080)}</div>
+          <div className="mt-0.5">单实例模式 · 管理端口 {String(status?.envInfo?.port ?? 3080)} · DSH 端口 {String(status?.envInfo?.dshPort ?? 3079)}</div>
         </div>
       </aside>
 
@@ -145,17 +153,18 @@ export function AppLayout() {
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <a href="/" target="_blank" rel="noopener" className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-700 border border-slate-300 bg-white hover:bg-slate-50">{t('openDsh')}</a>
-            <Button size="sm" variant="primary" onClick={handleRestart}>{t('restart')}</Button>
+            <Button size="sm" variant="primary" disabled={status?.dsh.state === 'starting'} onClick={handleRestart}>{t('restart')}</Button>
             <Button size="sm" variant="ghost" onClick={handleLogout}>{t('logout')}</Button>
           </div>
         </header>
         <main className="p-5 max-w-[1600px] w-full mx-auto flex-1">
-          <Outlet />
+          <ErrorBoundary key={location.pathname}>
+            <Outlet />
+          </ErrorBoundary>
         </main>
       </div>
 
       <TaskLogModal />
-      <FeedbackHost />
     </div>
   );
 }

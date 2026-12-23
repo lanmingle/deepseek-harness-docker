@@ -1,4 +1,4 @@
-// DSH 子进程管理：启停与串行生命周期队列、状态广播、launch token 捕获与日志缓冲
+// DSH 子进程管理：启停与串行生命周期队列、状态广播、launch token 捕获与结构化日志缓冲
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,6 +9,12 @@ import { broadcast } from './events';
 import { paths } from './paths';
 
 export type DshState = 'stopped' | 'starting' | 'running' | 'error';
+
+export interface DshLogEntry {
+  seq: number;
+  source: 'dsh' | 'dsh-err' | 'manager';
+  line: string;
+}
 
 let proc: ChildProcess | null = null;
 let state: DshState = 'stopped';
@@ -22,11 +28,19 @@ let tokenSource: string | null = null;
 let tokenFileCheckedAt = 0;
 let stoppingIntentional = false;
 
-const logRing: string[] = [];
+const logEntries: DshLogEntry[] = [];
+let logSeq = 0;
 let tailBuf = '';
 let logStream: fs.WriteStream | null = null;
+let logStreamOwner: ChildProcess | null = null;
 let logWrittenBytes = 0;
 const MAX_LOG_BYTES = 20 * 1024 * 1024;
+const closedChildren = new WeakSet<ChildProcess>();
+
+const START_CONFIRM_WINDOW_MS = 2000;
+const STOP_TERM_GRACE_MS = 8000;
+const STOP_KILL_WAIT_MS = 10000;
+const CLOSE_FLUSH_WAIT_MS = 300;
 
 let lifecycleQueue: Promise<unknown> = Promise.resolve();
 
@@ -34,6 +48,10 @@ export const enqueueLifecycle = <T>(fn: () => Promise<T>): Promise<T> => {
   const next = lifecycleQueue.then(fn, fn);
   lifecycleQueue = next.then(() => undefined, () => undefined);
   return next;
+};
+
+const isProcessAlive = (p: ChildProcess | null | undefined): boolean => {
+  return Boolean(p && p.exitCode === null && p.signalCode === null);
 };
 
 const publishStatus = (): void => {
@@ -65,35 +83,54 @@ const closeLogStream = (): void => {
   if (s) { try { s.end(); } catch { } }
 };
 
-const pushDshLine = (rawLine: string, level: 'stdout' | 'stderr'): void => {
+const appendLogEntry = (source: DshLogEntry['source'], line: string): void => {
+  logSeq += 1;
+  const entry: DshLogEntry = { seq: logSeq, source, line };
+  logEntries.push(entry);
+  if (logEntries.length > 1200) {
+    logEntries.splice(0, logEntries.length - 1000);
+  }
+  broadcast('log', { source, line: maskTokenInLine(line), seq: entry.seq });
+};
+
+const writeLogFileLine = (line: string): void => {
+  if (!logStream) {
+    return;
+  }
+  const buf = Buffer.from(line + '\n', 'utf8');
+  logStream.write(buf);
+  logWrittenBytes += buf.length;
+  if (logWrittenBytes > MAX_LOG_BYTES) {
+    closeLogStream();
+    try { fs.renameSync(paths.dshLogFile, `${paths.dshLogFile}.1`); } catch { }
+    openLogStream();
+  }
+};
+
+const pushDshLine = (rawLine: string, level: 'stdout' | 'stderr', owner: ChildProcess | null = null): void => {
   const line = rawLine.replace(/\r$/, '');
   if (!line.trim()) {
     return;
   }
-  logRing.push(line);
-  if (logRing.length > 1200) {
-    logRing.splice(0, logRing.length - 1000);
-  }
-
-  tailBuf = (tailBuf + '\n' + line).slice(-16384);
-  const found = extractLaunchToken(tailBuf, process.env.DSH_LAUNCH_TOKEN_PATTERN);
-  if (found && found !== launchToken && tokenSource !== 'env') {
-    launchToken = found;
-    tokenSource = 'log';
-  }
-
-  process.stdout.write(`[dsh] ${line}\n`);
-  if (logStream) {
-    const buf = Buffer.from(line + '\n', 'utf8');
-    logStream.write(buf);
-    logWrittenBytes += buf.length;
-    if (logWrittenBytes > MAX_LOG_BYTES) {
-      closeLogStream();
-      try { fs.renameSync(paths.dshLogFile, `${paths.dshLogFile}.1`); } catch { }
-      openLogStream();
+  appendLogEntry(level === 'stderr' ? 'dsh-err' : 'dsh', line);
+  const isCurrentOwner = owner === null || owner === logStreamOwner;
+  if (isCurrentOwner) {
+    tailBuf = (tailBuf + '\n' + line).slice(-16384);
+    const found = extractLaunchToken(tailBuf, process.env.DSH_LAUNCH_TOKEN_PATTERN);
+    if (found && found !== launchToken && tokenSource !== 'env') {
+      launchToken = found;
+      tokenSource = 'log';
     }
+    writeLogFileLine(line);
   }
-  broadcast('log', { source: level === 'stderr' ? 'dsh-err' : 'dsh', line: maskTokenInLine(line) });
+  process.stdout.write(`[dsh] ${line}\n`);
+};
+
+const pushManagerLine = (text: string): void => {
+  const line = text.startsWith('[manager]') ? text : `[manager] ${text}`;
+  appendLogEntry('manager', line);
+  writeLogFileLine(line);
+  process.stdout.write(`${line}\n`);
 };
 
 export const getToken = (): { token: string | null; source: string | null } => {
@@ -116,61 +153,102 @@ export const getToken = (): { token: string | null; source: string | null } => {
     return { token: null, source: null };
   }
   tokenFileCheckedAt = Date.now();
+  let fd: number | null = null;
   try {
     const st = fs.statSync(paths.dshLogFile);
     const start = Math.max(0, st.size - 512 * 1024);
-    const fd = fs.openSync(paths.dshLogFile, 'r');
+    const opened = fs.openSync(paths.dshLogFile, 'r');
+    fd = opened;
     const buf = Buffer.alloc(st.size - start);
-    fs.readSync(fd, buf, 0, buf.length, start);
-    fs.closeSync(fd);
+    fs.readSync(opened, buf, 0, buf.length, start);
     const t = extractLaunchToken(buf.toString('utf8'), process.env.DSH_LAUNCH_TOKEN_PATTERN);
-    if (t) { launchToken = t; tokenSource = 'log'; return { token: t, source: 'log' }; }
-  } catch { }
+    if (t) {
+      launchToken = t;
+      tokenSource = 'log';
+      return { token: t, source: 'log' };
+    }
+  } catch { } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch { }
+    }
+  }
   return { token: null, source: null };
 };
 
 const pollReady = async (child: ChildProcess): Promise<void> => {
   const deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
-    if (proc !== child || child.exitCode !== null) {
+    if (proc !== child || !isProcessAlive(child) || stoppingIntentional) {
       return;
     }
     try {
       const res = await fetch(`${paths.dshOrigin}/`, { redirect: 'manual', signal: AbortSignal.timeout(3000) });
-      if (res.status < 600) {
-        if (res.status === 401 && !getToken().token) {
+      const status = res.status;
+      await res.body?.cancel().catch(() => { });
+      if (proc !== child || !isProcessAlive(child) || stoppingIntentional) {
+        return;
+      }
+      if (status < 500) {
+        if (status === 401 && !getToken().token) {
           // DSH 先开 HTTP 端口再打印 launch token URL，最多额外等 8 秒让 token 写入日志
           const tokenDeadline = Date.now() + 8000;
-          while (Date.now() < tokenDeadline && proc === child && child.exitCode === null && !getToken().token) {
+          while (Date.now() < tokenDeadline && proc === child && isProcessAlive(child) && !stoppingIntentional && !getToken().token) {
             await new Promise((r) => setTimeout(r, 300));
           }
+          if (!getToken().token) {
+            // 401 且无 token 不算就绪，继续轮询直至超时
+            await new Promise((r) => setTimeout(r, 1000));
+            continue;
+          }
         }
-        if (proc === child && child.exitCode === null) {
+        if (proc === child && isProcessAlive(child) && !stoppingIntentional) {
           httpReady = true;
           state = 'running';
           publishStatus();
-          console.log(`[manager] DSH HTTP 已就绪 (status=${res.status}, token=${getToken().token ? 'captured' : 'none'})`);
+          console.log(`[manager] DSH HTTP 已就绪 (status=${status}, token=${getToken().token ? 'captured' : 'none'})`);
         }
         return;
       }
     } catch { }
     await new Promise((r) => setTimeout(r, 1000));
   }
-  if (proc === child) {
+  if (proc === child && isProcessAlive(child) && !stoppingIntentional) {
+    httpReady = false;
+    state = 'error';
+    lastExit = 'DSH HTTP 在 120 秒内未就绪（可能启动失败或端口被占用）';
     console.log('[manager] DSH 120 秒内 HTTP 未就绪');
     publishStatus();
   }
 };
 
-export const startProcessNow = async (opts: { envId: string; entryJs: string; homeDir: string; cwd: string; dshVersion: string }): Promise<void> => {
-  if (proc && proc.exitCode === null) {
+const parseHeapMb = (): number => {
+  const raw = Number(process.env.DSH_MAX_OLD_SPACE_MB);
+  if (Number.isInteger(raw) && raw >= 128) {
+    return raw;
+  }
+  return 1024;
+};
+
+export interface StartProcessOptions {
+  envId: string;
+  entryJs: string;
+  homeDir: string;
+  cwd: string;
+  dshVersion: string;
+  binDir?: string;
+}
+
+export const startProcessNow = async (opts: StartProcessOptions): Promise<void> => {
+  if (proc) {
     await stopProcessNow();
   }
   if (!fs.existsSync(opts.entryJs)) {
+    const message = `dsh 入口文件不存在: ${opts.entryJs}`;
     state = 'error';
-    lastExit = `dsh 入口文件不存在: ${opts.entryJs}`;
+    httpReady = false;
+    lastExit = message;
     publishStatus();
-    return;
+    throw new Error(message);
   }
   fs.mkdirSync(opts.homeDir, { recursive: true });
   try { fs.mkdirSync(opts.cwd, { recursive: true }); } catch { }
@@ -188,30 +266,38 @@ export const startProcessNow = async (opts: { envId: string; entryJs: string; ho
   runningDshVersion = opts.dshVersion;
   startedAtMs = Date.now();
 
-  // 默认给 DSH 主进程设置 V8 堆上限，可通过 DSH_MAX_OLD_SPACE_MB 环境变量调整
-  const heapMb = Number(process.env.DSH_MAX_OLD_SPACE_MB) || 1024;
+  // V8 堆上限通过 node argv 传入，避免 NODE_OPTIONS 污染 DSH 派生的插件子进程
+  const heapMb = parseHeapMb();
+  // 由入口文件上溯 5 级到版本程序根再拼 bin（<ver>/bin），可执行软链实际位于该目录
+  const computedBinDir = path.resolve(path.dirname(opts.entryJs), '..', '..', '..', '..', '..', 'bin');
+  // 优先采用由入口路径推导的版本根 bin，仅在其不存在且调用方显式传入 binDir 时才采用传入值
+  const binDir = !fs.existsSync(computedBinDir) && opts.binDir ? opts.binDir : computedBinDir;
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --max-old-space-size=${heapMb}`.trim(),
     DSH_HOME: opts.homeDir,
     NPM_CONFIG_REGISTRY: effectiveRegistry(),
     npm_config_registry: effectiveRegistry(),
-    PATH: `${path.resolve(path.dirname(opts.entryJs), '..', '..', '..', 'bin')}:${process.env.PATH || ''}`,
+    PATH: `${binDir}${path.delimiter}${process.env.PATH || ''}`,
   };
-  const args = [opts.entryJs, 'web', '--no-open', '--port', String(paths.dshPort)];
-  logRing.push(`[manager] 启动 DSH 环境=${opts.envId} 版本=${opts.dshVersion} 入口=${opts.entryJs}`);
+  const args = [`--max-old-space-size=${heapMb}`, opts.entryJs, 'web', '--no-open', '--port', String(paths.dshPort)];
+  pushManagerLine(`启动 DSH 环境=${opts.envId} 版本=${opts.dshVersion} 入口=${opts.entryJs}`);
   console.log(`[manager] 启动 DSH: ${process.execPath} ${args.join(' ')} (cwd=${opts.cwd}, DSH_HOME=${opts.homeDir})`);
 
   let child: ChildProcess;
   try {
     child = spawn(process.execPath, args, { cwd: opts.cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
   } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
     state = 'error';
-    lastExit = (e instanceof Error ? e.message : String(e));
+    httpReady = false;
+    lastExit = message;
+    logStreamOwner = null;
+    closeLogStream();
     publishStatus();
-    return;
+    throw new Error(`启动 DSH 进程失败: ${message}`);
   }
   proc = child;
+  logStreamOwner = child;
 
   const lineBuffers: Record<'stdout' | 'stderr', string> = { stdout: '', stderr: '' };
   const handleChunk = (level: 'stdout' | 'stderr', chunk: Buffer): void => {
@@ -221,48 +307,160 @@ export const startProcessNow = async (opts: { envId: string; entryJs: string; ho
     lineBuffers[level] = parts.pop() ?? '';
     for (const l of parts) {
       if (l.trim()) {
-        pushDshLine(l, level);
+        pushDshLine(l, level, child);
       }
+    }
+  };
+  const flushLineBuffers = (): void => {
+    // 进程退出时冲刷尚未以换行结尾的尾部残留
+    for (const level of ['stdout', 'stderr'] as const) {
+      if (lineBuffers[level].trim()) {
+        pushDshLine(lineBuffers[level], level, child);
+      }
+      lineBuffers[level] = '';
     }
   };
   child.stdout?.on('data', (d: Buffer) => handleChunk('stdout', d));
   child.stderr?.on('data', (d: Buffer) => handleChunk('stderr', d));
-  child.on('close', () => {
-    // 进程退出时冲刷尚未以换行结尾的尾部残留
-    for (const level of ['stdout', 'stderr'] as const) {
-      if (lineBuffers[level].trim()) {
-        pushDshLine(lineBuffers[level], level);
-        lineBuffers[level] = '';
-      }
-    }
-  });
 
+  let exitRecorded = false;
   child.on('error', (err) => {
-    pushDshLine(`进程启动错误: ${err.message}`, 'stderr');
+    flushLineBuffers();
+    pushManagerLine(`进程启动错误: ${err.message}`);
     if (proc === child) {
-      state = 'error';
       httpReady = false;
       lastExit = err.message;
-      proc = null;
-      closeLogStream();
+      state = 'error';
+      const spawnFailed = child.pid === undefined;
+      if (spawnFailed || !isProcessAlive(child)) {
+        proc = null;
+        if (logStreamOwner === child) {
+          logStreamOwner = null;
+          closeLogStream();
+        }
+      }
       publishStatus();
     }
   });
 
   child.on('exit', (code, sig) => {
-    pushDshLine(`[manager] DSH 进程退出 code=${code} sig=${sig || ''}`, 'stderr');
+    exitRecorded = true;
     if (proc === child) {
-      proc = null;
       httpReady = false;
       lastExit = `code=${code} sig=${sig || ''}`;
       state = stoppingIntentional ? 'stopped' : 'error';
+      publishStatus();
+    }
+  });
+
+  child.on('close', (code, sig) => {
+    flushLineBuffers();
+    if (exitRecorded) {
+      pushManagerLine(`DSH 进程退出 code=${code} sig=${sig || ''}`);
+    }
+    if (logStreamOwner === child) {
+      logStreamOwner = null;
       closeLogStream();
+    }
+    closedChildren.add(child);
+    if (proc === child) {
+      proc = null;
+      httpReady = false;
+      if (!exitRecorded) {
+        lastExit = `code=${code} sig=${sig || ''}`;
+      }
+      state = stoppingIntentional ? 'stopped' : 'error';
+      launchToken = process.env.DSH_TOKEN?.trim() || null;
+      tokenSource = launchToken ? 'env' : null;
+      tokenFileCheckedAt = 0;
       publishStatus();
     }
   });
 
   publishStatus();
   void pollReady(child);
+
+  // 启动确认窗口：入口错误或进程提前退出时快速失败，避免上层任务误报成功
+  const earlyError = await new Promise<Error | null>((resolve) => {
+    let settled = false;
+    let timer: NodeJS.Timeout | null = null;
+    const finish = (err: Error | null): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (timer) {
+        clearTimeout(timer);
+      }
+      child.off('error', onError);
+      child.off('exit', onExit);
+      resolve(err);
+    };
+    const onError = (err: Error): void => {
+      finish(err);
+    };
+    const onExit = (code: number | null, sig: NodeJS.Signals | null): void => {
+      finish(new Error(`进程提前退出 code=${code} sig=${sig || ''}`));
+    };
+    child.on('error', onError);
+    child.on('exit', onExit);
+    timer = setTimeout(() => { finish(null); }, START_CONFIRM_WINDOW_MS);
+  });
+  if (earlyError) {
+    throw new Error(`DSH 进程启动失败: ${lastExit || earlyError.message}`);
+  }
+};
+
+const waitForCloseFlush = async (p: ChildProcess): Promise<void> => {
+  if (closedChildren.has(p)) {
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    let done = false;
+    let timer: NodeJS.Timeout | null = null;
+    const finish = (): void => {
+      if (done) {
+        return;
+      }
+      done = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      p.off('close', finish);
+      resolve();
+    };
+    p.once('close', finish);
+    timer = setTimeout(finish, CLOSE_FLUSH_WAIT_MS);
+  });
+};
+
+const resetStoppedRuntime = (): void => {
+  state = 'stopped';
+  httpReady = false;
+  launchToken = process.env.DSH_TOKEN?.trim() || null;
+  tokenSource = launchToken ? 'env' : null;
+  tokenFileCheckedAt = 0;
+  logStreamOwner = null;
+  closeLogStream();
+};
+
+// 优先向进程组发送信号，失败时回退单进程信号
+const signalChild = (p: ChildProcess, signal: NodeJS.Signals): void => {
+  if (!isProcessAlive(p)) {
+    return;
+  }
+  if (p.pid && process.platform !== 'win32') {
+    try {
+      process.kill(-p.pid, signal);
+      return;
+    } catch {
+      // 进程组信号失败时回退单进程信号
+    }
+  }
+  try {
+    p.kill(signal);
+  } catch { }
 };
 
 export const stopProcessNow = async (): Promise<void> => {
@@ -270,7 +468,16 @@ export const stopProcessNow = async (): Promise<void> => {
   const p = proc;
   httpReady = false;
   if (!p) {
-    state = 'stopped';
+    resetStoppedRuntime();
+    publishStatus();
+    return;
+  }
+  if (!isProcessAlive(p)) {
+    await waitForCloseFlush(p);
+    if (proc === p) {
+      proc = null;
+    }
+    resetStoppedRuntime();
     publishStatus();
     return;
   }
@@ -278,79 +485,106 @@ export const stopProcessNow = async (): Promise<void> => {
     let done = false;
     let killTimer: NodeJS.Timeout | null = null;
     let finishTimer: NodeJS.Timeout | null = null;
-    const finish = () => {
-      if (!done) {
-        done = true;
-        if (killTimer) {
-          clearTimeout(killTimer);
-        }
-        if (finishTimer) {
-          clearTimeout(finishTimer);
-        }
-        resolve();
+    let onExit: () => void = () => { };
+    const cleanup = (): void => {
+      if (killTimer) {
+        clearTimeout(killTimer);
+        killTimer = null;
       }
+      if (finishTimer) {
+        clearTimeout(finishTimer);
+        finishTimer = null;
+      }
+      p.off('exit', onExit);
+      p.off('close', onExit);
     };
-    p.once('exit', finish);
-    try {
-      if (p.pid && process.platform !== 'win32') {
-        process.kill(-p.pid, 'SIGTERM');
+    const finish = (): void => {
+      if (done) {
+        return;
       }
-      else {
-        p.kill('SIGTERM');
-      }
-    } catch { try { p.kill('SIGTERM'); } catch { finish(); } }
+      done = true;
+      cleanup();
+      resolve();
+    };
+    onExit = (): void => {
+      finish();
+    };
+    p.once('exit', onExit);
+    p.once('close', onExit);
+    signalChild(p, 'SIGTERM');
     killTimer = setTimeout(() => {
-      try {
-        if (p.exitCode === null) {
-          if (p.pid && process.platform !== 'win32') {
-            process.kill(-p.pid, 'SIGKILL');
-          }
-          else {
-            p.kill('SIGKILL');
-          }
-        }
-      } catch { }
-    }, 8000);
+      if (isProcessAlive(p)) {
+        signalChild(p, 'SIGKILL');
+      }
+    }, STOP_TERM_GRACE_MS);
     killTimer.unref();
-    finishTimer = setTimeout(finish, 10000);
+    finishTimer = setTimeout(finish, STOP_KILL_WAIT_MS);
     finishTimer.unref();
   });
+  if (isProcessAlive(p)) {
+    // 未确认退出：保留 proc 句柄阻止拉起新实例，由人工排查残留进程
+    const message = `DSH 进程未能在 10 秒内终止（pid=${p.pid ?? '未知'}），已保留进程句柄并阻止启动新实例`;
+    state = 'error';
+    httpReady = false;
+    lastExit = message;
+    publishStatus();
+    throw new Error(message);
+  }
+  await waitForCloseFlush(p);
   if (proc === p) {
     proc = null;
   }
-  state = 'stopped';
-  launchToken = process.env.DSH_TOKEN?.trim() || null;
-  tokenSource = launchToken ? 'env' : null;
-  tokenFileCheckedAt = 0;
-  closeLogStream();
+  resetStoppedRuntime();
   publishStatus();
 };
 
 export const isProcessRunningFor = (envId: string): boolean => {
-  return Boolean(proc && proc.exitCode === null && runningEnvId === envId);
+  return Boolean(isProcessAlive(proc) && runningEnvId === envId);
 };
 
 export const isCurrentProcessRunning = (): boolean => {
-  return Boolean(proc && proc.exitCode === null);
+  return isProcessAlive(proc);
 };
 
 export const isDshHttpReady = (): boolean => {
-  return Boolean(httpReady && proc && proc.exitCode === null);
+  return Boolean(httpReady && isProcessAlive(proc));
 };
 
 export const getDshStatus = () => {
+  const alive = isProcessAlive(proc);
+  const pid = alive && proc ? (proc.pid ?? null) : null;
+  const active = state === 'starting' || state === 'running';
   return {
     state,
     httpReady,
     runningEnvId,
     runningDshVersion,
-    pid: proc && proc.exitCode === null ? proc.pid : null,
+    pid,
     startedAt: startedAtMs || null,
-    uptimeSec: startedAtMs && state !== 'stopped' ? Math.floor((Date.now() - startedAtMs) / 1000) : 0,
+    uptimeSec: active && pid !== null && startedAtMs ? Math.floor((Date.now() - startedAtMs) / 1000) : 0,
     lastExit,
   };
 };
 
 export const getRecentLogs = (): string[] => {
-  return logRing.slice(-500).map(maskTokenInLine);
+  return logEntries.slice(-500).map((e) => maskTokenInLine(e.line));
+};
+
+export const getRecentLogEntries = (): { seq: number; source: string; line: string }[] => {
+  return logEntries.slice(-500).map((e) => ({ seq: e.seq, source: e.source, line: maskTokenInLine(e.line) }));
+};
+
+export const clearDshLogState = (): void => {
+  logEntries.length = 0;
+  tailBuf = '';
+  if (logStream) {
+    const s = logStream;
+    logStream = null;
+    try { s.destroy(); } catch { }
+    if (logStreamOwner && isProcessAlive(logStreamOwner)) {
+      openLogStream();
+    }
+  }
+  // 清理后从 0 重新累计写盘字节，避免旧计数导致日志提前轮转
+  logWrittenBytes = 0;
 };

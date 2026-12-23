@@ -1,16 +1,25 @@
-// 被测对象：src/server/compat.ts 的注入、loopback 替换、token 解析与兼容判断
-import { describe, it, expect } from '@rstest/core';
+// 被测对象：src/server/compat.ts 的注入、loopback 替换、token 解析/脱敏与兼容判断
+import { describe, it, expect, afterEach } from '@rstest/core';
 
-import { injectIntoHead, replaceLoopback, extractLaunchToken, LOOPBACK_NEEDLE, classifyCompat, satisfiesDsh, maskToken } from '../src/server/compat';
+import { injectIntoHead, replaceLoopback, extractLaunchToken, LOOPBACK_NEEDLE, classifyCompat, satisfiesDsh, maskToken, maskTokenInLine, DEFAULT_TOKEN_RE_SOURCE } from '../src/server/compat';
+
+afterEach(() => {
+  delete process.env.DSH_TOKEN_QUERY_KEY;
+});
 
 describe('compat', () => {
-  it('HTML head 注入幂等', () => {
+  it('HTML head 注入幂等且不误命中 header 标签', () => {
     const html = '<html><head><meta charset="utf-8"></head><body>hi</body></html>';
     const out = injectIntoHead(html);
     expect(out).toContain('crypto.randomUUID=function');
     expect(out.startsWith('<html><head>')).toBe(true);
     expect(injectIntoHead(out)).toBe(out);
     expect(injectIntoHead('<body>no head</body>')).toContain('crypto.randomUUID=function');
+
+    const withHeader = '<html><header>top</header><head data-x="1"><title>t</title></head></html>';
+    const injected = injectIntoHead(withHeader);
+    expect(injected.indexOf('crypto.randomUUID=function')).toBeGreaterThan(injected.indexOf('<head data-x="1">'));
+    expect(injected.indexOf('crypto.randomUUID=function')).toBeLessThan(injected.indexOf('<title>'));
   });
 
   it('loopback 替换计数正确', () => {
@@ -21,11 +30,38 @@ describe('compat', () => {
     expect(replaceLoopback('var x=1').replaced).toBe(0);
   });
 
-  it('launch token 正则取最后一次匹配并脱敏', () => {
+  it('launch token 正则支持行首、换行后与缩进形式并取最后一次匹配', () => {
     const text = 'first http://127.0.0.1:3079/?token=aaaaaaaaaaaaaaaaaaaa\nsecond http://127.0.0.1:3079/?token=bbbbbbbbbbbbbbbbbbbb';
     expect(extractLaunchToken(text)).toBe('bbbbbbbbbbbbbbbbbbbb');
+    expect(extractLaunchToken('prefix line\ntoken: cccccccccccccccccccc')).toBe('cccccccccccccccccccc');
+    expect(extractLaunchToken('prefix line\n  token=dddddddddddddddddddd')).toBe('dddddddddddddddddddd');
+    expect(extractLaunchToken('token="eeeeeeeeeeeeeeeeeeee"')).toBe('eeeeeeeeeeeeeeeeeeee');
     expect(extractLaunchToken('nothing here')).toBe(null);
+    expect(DEFAULT_TOKEN_RE_SOURCE).toContain('(?:[?&,\\s]|^)token[=:]');
+  });
+
+  it('maskToken 收紧短串暴露并保持长串前后各 4 位', () => {
+    expect(maskToken('')).toBe('');
+    expect(maskToken('short')).toBe('****');
+    expect(maskToken('abcdefghijkl')).toBe('****');
+    expect(maskToken('abcdefghijklm')).toBe('abcd****jklm');
     expect(maskToken('abcdefghijklmnop')).toBe('abcd****mnop');
+  });
+
+  it('maskTokenInLine 遮蔽 token=、token:、JSON、带引号与自定义键的值', () => {
+    const raw = 'aaaaaaaaaaaaaaaaaaaa';
+    const masked = '********';
+    expect(maskTokenInLine(`http://127.0.0.1:3079/?token=${raw}&x=1`)).toBe(`http://127.0.0.1:3079/?token=${masked}&x=1`);
+    expect(maskTokenInLine(`token: ${'b'.repeat(20)}`)).toBe(`token: ${masked}`);
+    expect(maskTokenInLine(`token=${raw}`)).toBe(`token=${masked}`);
+    expect(maskTokenInLine(`{"token":"${'c'.repeat(20)}"}`)).toBe(`{"token":"${masked}"}`);
+    expect(maskTokenInLine(`"token": "${'d'.repeat(20)}"`)).toBe(`"token": "${masked}"`);
+    expect(maskTokenInLine(`Authorization token: '${'e'.repeat(20)}'`)).toBe(`Authorization token: '${masked}'`);
+
+    process.env.DSH_TOKEN_QUERY_KEY = 'secret_key';
+    expect(maskTokenInLine(`x?secret_key=${'f'.repeat(20)}&y=1`)).toBe(`x?secret_key=${masked}&y=1`);
+    expect(maskTokenInLine(`"secret_key": "${'g'.repeat(20)}"`)).toBe(`"secret_key": "${masked}"`);
+    expect(maskTokenInLine(`token=${raw}`)).toBe(`token=${masked}`);
   });
 
   it('semver 对预发布版本范围判断准确（includePrerelease）', () => {

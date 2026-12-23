@@ -36,7 +36,6 @@ export default defineConfig({
       },
       html: {
         template: './src/web/index.html',
-        title: 'DSH 管理后台',
       },
     },
   },

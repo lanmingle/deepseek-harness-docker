@@ -2,7 +2,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { spawnSync } from 'node:child_process';
+import net from 'node:net';
+import { createRequire } from 'node:module';
+import { spawn, spawnSync } from 'node:child_process';
 
 const registry = (process.env.NPM_REGISTRY || 'https://registry.npmmirror.com').replace(/\/+$/, '');
 const fallbackRegistry = 'https://registry.npmjs.org';
@@ -11,7 +13,8 @@ const presetPrefix = process.env.DSH_PRESET_PREFIX || '/tmp/dsh-preset';
 const outDir = process.env.OUT_DIR || '/out';
 const pluginsRaw = process.env.DSH_PLUGINS || '';
 const plugins = pluginsRaw.split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
-const storeDir = process.env.PNPM_STORE_DIR || '/usr/local/share/pnpm-store';
+const storeDir = process.env.PNPM_STORE_DIR || '/app/pnpm-store';
+fs.mkdirSync(storeDir, { recursive: true });
 
 const log = (msg) => { console.log(`[build-seed] ${msg}`); };
 
@@ -33,46 +36,35 @@ const getDshRealVersion = (prefix) => {
   return JSON.parse(fs.readFileSync(p, 'utf8')).version;
 };
 
-const mergeAllowBuilds = (file, keys) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
-  const lines = text.split('\n');
-  const kept = [];
-  const existing = new Set();
-  let inAllow = false;
-  for (const line of lines) {
-    if (/^allowBuilds:\s*(#.*)?$/.test(line)) { inAllow = true; continue; }
-    if (inAllow) {
-      if (line.trim() === '') continue;
-      if (/^\s/.test(line)) {
-        const m = line.match(/^\s+([^:#]+?)\s*:/);
-        if (m) existing.add(m[1].trim().replace(/["']/g, ''));
-        continue;
-      }
-      inAllow = false;
-    }
-    kept.push(line);
-  }
-  while (kept.length && kept[kept.length - 1].trim() === '') kept.pop();
-  const merged = new Set([...existing, ...keys.filter(Boolean)]);
-  if (merged.size > 0) {
-    kept.push('allowBuilds:');
-    for (const k of merged) {
-      const safe = /^[a-zA-Z0-9@/_-]+$/.test(k) ? k : JSON.stringify(k);
-      kept.push(`  ${safe}: true`);
-    }
-  }
-  fs.writeFileSync(file, kept.join('\n') + '\n', 'utf8');
-};
-
 const extractIgnoredBuilds = (output) => {
   const set = new Set();
-  const m = output.match(/Ignored build scripts:\s*([^\n]+)/i);
-  if (m) {
-    for (let p of m[1].split(',')) {
-      p = p.trim().replace(/["'`]/g, '');
-      if (/^(@[a-zA-Z0-9._-]+\/)?[a-zA-Z0-9._-]+(@[a-zA-Z0-9._-]+)?$/.test(p)) set.add(p);
+  const lines = String(output || '').split('\n');
+  const collect = (text) => {
+    for (let part of text.split(/[,\n]/)) {
+      part = part.trim().replace(/^[-*]\s+/, '').replace(/["'`]/g, '').replace(/[.;。；]+$/, '');
+      if (/^(@[a-zA-Z0-9._-]+\/)?[a-zA-Z0-9._-]+(@[a-zA-Z0-9._-]+)?$/.test(part)) {
+        set.add(part);
+      }
     }
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/Ignored build scripts:\s*(.*)$/i);
+    if (!m) {
+      continue;
+    }
+    let acc = m[1];
+    // pnpm 可能以缩进续行或多行列表展示被忽略的包名，向下合并直到遇到非缩进正文
+    for (let j = i + 1; j < lines.length; j++) {
+      const next = lines[j];
+      if (next.trim() === '') {
+        break;
+      }
+      if (!/^\s/.test(next) && !/^[-,]/.test(next)) {
+        break;
+      }
+      acc += '\n' + next.trim();
+    }
+    collect(acc);
   }
   return Array.from(set);
 };
@@ -109,6 +101,94 @@ const baseEnv = {
   PUPPETEER_SKIP_DOWNLOAD: 'true',
 };
 
+// 提前从已安装的 DSH 包解析 YAML 库，供 allowBuilds 结构化读写与 cordis.patch.yml 共用
+const dshRequire = createRequire(path.join(finalDir, 'lib', 'node_modules', '@deepseek-ai', 'dsh', 'package.json'));
+const YAML = dshRequire('yaml');
+
+// 结构化读写 pnpm-workspace.yaml 的 allowBuilds：由 YAML 库负责 @scope 键加引号等合法序列化
+const mergeAllowBuilds = (file, keys) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  let doc = {};
+  if (fs.existsSync(file)) {
+    const text = fs.readFileSync(file, 'utf8');
+    if (text.trim() !== '') {
+      const parsed = YAML.parse(text);
+      if (parsed !== null && parsed !== undefined) {
+        if (typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error(`pnpm-workspace.yaml 顶层结构不是对象: ${file}`);
+        }
+        doc = parsed;
+      }
+    }
+  }
+  const existing = doc.allowBuilds;
+  const allow = existing && typeof existing === 'object' && !Array.isArray(existing) ? { ...existing } : {};
+  for (const raw of keys) {
+    const name = typeof raw === 'string' ? raw.trim() : '';
+    if (!name || name.includes(':') || /[\r\n]/.test(name)) {
+      continue;
+    }
+    allow[name] = true;
+  }
+  doc.allowBuilds = allow;
+  fs.writeFileSync(file, YAML.stringify(doc), 'utf8');
+};
+
+// 获取本机空闲回环端口，避免短暂启动的初始化进程与其它服务端口冲突
+const getFreePort = () => new Promise((resolve, reject) => {
+  const srv = net.createServer();
+  srv.once('error', reject);
+  srv.listen(0, '127.0.0.1', () => {
+    const addr = srv.address();
+    const port = addr && typeof addr === 'object' ? addr.port : 0;
+    srv.close(() => {
+      if (port > 0) {
+        resolve(port);
+      } else {
+        reject(new Error('无法分配空闲端口'));
+      }
+    });
+  });
+});
+
+// 可靠终止短暂启动的 dsh web：先 SIGTERM 进程组等退出最多 4 秒，仍存活再 SIGKILL 等最多 2 秒
+const stopChild = async (child) => {
+  const isAlive = () => child.exitCode === null && child.signalCode === null;
+  const signalGroup = (sig) => {
+    try {
+      process.kill(-child.pid, sig);
+      return;
+    } catch { }
+    try {
+      child.kill(sig);
+    } catch { }
+  };
+  const waitExit = (ms) => new Promise((resolve) => {
+    if (!isAlive()) {
+      resolve(true);
+      return;
+    }
+    const onExit = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    const timer = setTimeout(() => {
+      child.removeListener('exit', onExit);
+      resolve(false);
+    }, ms);
+    child.once('exit', onExit);
+  });
+  if (isAlive()) {
+    signalGroup('SIGTERM');
+    if (!(await waitExit(4000)) && isAlive()) {
+      signalGroup('SIGKILL');
+      if (!(await waitExit(2000)) && isAlive()) {
+        throw new Error('初始化 dsh web 子进程在 SIGKILL 后仍未退出');
+      }
+    }
+  }
+};
+
 // 初始化官方 web profile（先通过 dsh plugin 触发 base-backed profile 初始化，若尚未创建则短暂启动 web 让它原生初始化）
 log('初始化官方 web profile ...');
 let initRes = runPnpmPlugin(dshBin, baseEnv, ['list'], registry);
@@ -120,18 +200,23 @@ if (!fs.existsSync(path.join(profileDir, 'package.json'))) {
 if (!fs.existsSync(path.join(profileDir, 'package.json'))) {
   // 最后兜底：短暂启动 dsh web 让其自动初始化 shipped profile，生成后立即终止
   log('通过短暂启动 dsh web 触发官方 profile 自动初始化...');
-  const { spawn } = await import('node:child_process');
-  const child = spawn(process.execPath, [dshBin, 'web', '--no-open', '--port', '31981'], { env: baseEnv, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const port = await getFreePort();
+  const child = spawn(process.execPath, [dshBin, 'web', '--no-open', '--port', String(port)], { env: baseEnv, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   child.on('error', err => console.error('[init-dsh] spawn error:', err.message));
   child.stdout.on('data', d => process.stdout.write(`[init-dsh] ${d}`));
   child.stderr.on('data', d => process.stderr.write(`[init-dsh] ${d}`));
   const deadline = Date.now() + 120000;
-  while (Date.now() < deadline && !fs.existsSync(path.join(profileDir, 'package.json'))) {
+  while (Date.now() < deadline && child.exitCode === null && child.signalCode === null && !fs.existsSync(path.join(profileDir, 'package.json'))) {
     await new Promise(r => setTimeout(r, 1000));
   }
-  try { process.kill(-child.pid, 'SIGTERM'); } catch { try { child.kill('SIGTERM'); } catch { } }
-  await new Promise(r => setTimeout(r, 4000));
-  try { if (child.exitCode === null) process.kill(-child.pid, 'SIGKILL'); } catch { }
+  try {
+    await stopChild(child);
+  } catch (e) {
+    console.error(`[build-seed] ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(1);
+  }
+  try { child.stdout.destroy(); } catch { }
+  try { child.stderr.destroy(); } catch { }
 }
 
 if (!fs.existsSync(path.join(profileDir, 'package.json'))) {
@@ -179,10 +264,7 @@ for (const spec of plugins) {
   fs.writeFileSync(pjFile, JSON.stringify(pj, null, 2), 'utf8');
 }
 
-// 预置 dsh-browser 使用系统 Chromium 包装脚本：结构化解析合并后由 YAML 库序列化，确保语法合法
-const { createRequire } = await import('node:module');
-const dshRequire = createRequire(path.join(finalDir, 'lib', 'node_modules', '@deepseek-ai', 'dsh', 'package.json'));
-const YAML = dshRequire('yaml');
+// 预置 dsh-browser 使用系统 Chromium 包装脚本：保留已有 browser 覆盖项的其它字段，仅浅合并 config
 const patchFile = path.join(profileDir, 'cordis.patch.yml');
 let patchItems = [];
 if (fs.existsSync(patchFile)) {
@@ -193,8 +275,12 @@ if (fs.existsSync(patchFile)) {
     log(`原 cordis.patch.yml 解析异常，将以空覆盖列表重写: ${e.message}`);
   }
 }
-patchItems = patchItems.filter(x => !(x && x.id === 'browser' && x.config && x.config.executablePath));
-patchItems.push({ id: 'browser', config: { executablePath: '/usr/local/bin/chromium' } });
+const browserItem = patchItems.find(x => x && typeof x === 'object' && x.id === 'browser');
+if (browserItem) {
+  browserItem.config = { ...(browserItem.config && typeof browserItem.config === 'object' && !Array.isArray(browserItem.config) ? browserItem.config : {}), executablePath: '/usr/local/bin/chromium' };
+} else {
+  patchItems.push({ id: 'browser', config: { executablePath: '/usr/local/bin/chromium' } });
+}
 fs.writeFileSync(patchFile, YAML.stringify(patchItems), 'utf8');
 log('已预置 dsh-browser executablePath=/usr/local/bin/chromium');
 

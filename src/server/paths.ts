@@ -1,6 +1,19 @@
 // 容器路径配置：集中定义可被环境变量覆盖的目录、文件、端口与命令路径
 import path from 'node:path';
 
+const parsePort = (raw: string | undefined, fallback: number, name: string): number => {
+  if (raw === undefined || raw.trim() === '') {
+    return fallback;
+  }
+  const trimmed = raw.trim();
+  const value = Number(trimmed);
+  if (!/^\d+$/.test(trimmed) || !Number.isInteger(value) || value < 1 || value > 65535) {
+    console.warn(`[manager] 环境变量 ${name}=${raw} 不是有效端口（需为 1-65535 的整数），已回退默认端口 ${fallback}`);
+    return fallback;
+  }
+  return value;
+};
+
 export const paths = {
   get appDir() { return process.env.APP_DIR || '/app'; },
   get dataDir() { return process.env.DATA_DIR || '/data'; },
@@ -20,8 +33,8 @@ export const paths = {
   get opsLogFile() { return path.join(this.logsDir, 'operations.log'); },
   get remoteVersionsCacheFile() { return path.join(this.cacheDir, 'dsh-remote-versions.json'); },
   get pnpmStoreDir() { return process.env.PNPM_STORE_DIR || '/app/pnpm-store'; },
-  get port() { return Number(process.env.PORT) || 3080; },
-  get dshPort() { return Number(process.env.DSH_PORT) || 3079; },
+  get port() { return parsePort(process.env.PORT, 3080, 'PORT'); },
+  get dshPort() { return parsePort(process.env.DSH_PORT, 3079, 'DSH_PORT'); },
   get dshOrigin() { return `http://127.0.0.1:${this.dshPort}`; },
   get npmCmd() { return process.platform === 'win32' ? 'npm.cmd' : 'npm'; },
   get pnpmCmd() { return process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'; },

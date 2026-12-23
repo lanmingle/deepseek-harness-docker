@@ -4,7 +4,7 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { tv } from 'tailwind-variants';
 
 const buttonStyles = tv({
-  base: 'dsh-btn inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap border',
+  base: 'inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap border',
   variants: {
     variant: {
       primary: 'bg-brand text-white border-brand hover:bg-brand-hover',
@@ -24,13 +24,11 @@ const buttonStyles = tv({
   },
 });
 
-interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'className'> {
+interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   // 按钮视觉语气变体
   variant?: 'primary' | 'secondary' | 'danger' | 'solidDanger' | 'ghost';
   // 按钮尺寸变体
   size?: 'sm' | 'md';
-  // 外部追加类名（最后合并允许覆盖内部默认）
-  className?: string;
   // 按钮子节点内容
   children: ReactNode;
 }

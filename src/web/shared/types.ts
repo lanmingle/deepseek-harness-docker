@@ -42,6 +42,10 @@ export interface EnvInfo {
   running: boolean;
   // HTTP 是否已就绪
   httpReady?: boolean;
+  // 进程细粒度状态（运行中/启动中/异常/已停止）
+  procState?: 'running' | 'starting' | 'error' | 'stopped';
+  // 环境创建来源模板（种子/官方空白）
+  template?: 'seed' | 'official';
   // 是否当前激活环境
   isCurrent: boolean;
   // 数据占用字节数
@@ -151,6 +155,8 @@ export interface SystemState {
 export interface PluginsPayload {
   // 当前操作目标环境摘要
   env: { id: string; name: string; dshVersion: string; running: boolean };
+  // 环境插件清单是否已完成初始化
+  initialized: boolean;
   // 第三方插件列表
   plugins: PluginItem[];
   // 官方可选 bundle 列表
@@ -159,6 +165,8 @@ export interface PluginsPayload {
   core: PluginItem[];
   // 镜像默认预装插件清单
   defaultPlugins: string[];
+  // 受核心保护的插件包名集合
+  protectedSet?: string[];
 }
 
 // 文件条目信息
@@ -179,6 +187,8 @@ export interface FileEntry {
   mode: string;
   // 是否可在线编辑
   editable: boolean;
+  // 是否受保护不可删改
+  protected?: boolean;
 }
 
 // 目录列表响应
@@ -199,20 +209,14 @@ export interface StorageOverview {
   envs: { id: string; name: string; running: boolean; size: number; pluginDirSize: number; otherSize: number }[];
   // 程序目录占用
   programs: { dirName: string; version: string; size: number; isPreset: boolean; usedByCount: number }[];
-  // 临时残留统计
-  tempDirs: { size: number; count: number };
+  // 临时残留目录数量统计
+  tempDirs: { count: number };
   // pnpm store 缓存统计
   pnpmStore: { path: string; size: number };
   // 日志大小统计
   log: { path: string; size: number };
   // 备份汇总统计
   backups: { count: number; size: number };
-  // 三方对账异常项
-  orphans: {
-    envDirs: { id: string; size: number; running: boolean }[];
-    missingEnvData: { id: string; name: string; isCurrent: boolean }[];
-    missingPrograms: { id: string; name: string; dshVersion: string }[];
-  };
 }
 
 // 备份条目
@@ -241,11 +245,9 @@ export interface ToolProfileMeta {
   name: string;
   // 文件路径
   path: string;
-  // 可选候选路径列表（多候选档案）
-  /** 候选路径列表 */
+  // 候选路径列表
   candidates?: string[];
-  // 自定义档案的候选路径配置
-  /** 自定义候选路径配置 */
+  // 自定义候选路径配置
   candidatePaths?: string[];
   // 语法类型
   syntax: string;

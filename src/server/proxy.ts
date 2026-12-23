@@ -4,28 +4,42 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import httpProxy from 'http-proxy';
 
+import { SESSION_COOKIE } from './auth';
 import { injectIntoHead, replaceLoopback } from './compat';
 import { getToken } from './dsh';
 import { paths } from './paths';
+
+// 改写 HTML/JS 响应时允许缓冲的最大字节数，超出直接返回 502 并终结上游流
+const MAX_BUFFER_BYTES = 30 * 1024 * 1024;
 
 export const proxyStats = {
   loopbackReplacedCount: 0,
   loopbackCheckedScripts: 0,
 };
 
-const cleanUpstreamHeaders = (raw: http.IncomingHttpHeaders | Headers, extraSkip: string[] = []): Record<string, string | string[]> => {
-  // 清洗后的请求头集合
+/** 清洗上游响应头：剔除逐跳头与 set-cookie 等字段。
+ * @param raw 上游响应头集合
+ * @param extraSkip 额外需要剔除的头名
+ * @param stripEncoding 为 true 时同时剔除 content-encoding（仅响应体被改写时使用）
+ * @returns 清洗后的响应头对象
+ */
+const cleanUpstreamHeaders = (raw: http.IncomingHttpHeaders | Headers, extraSkip: string[] = [], stripEncoding = true): Record<string, string | string[]> => {
+  // 清洗后的响应头集合
   const out: Record<string, string | string[]> = {};
   // 需要剔除的逐跳头与编码头名称集合
   const skip = new Set([
-    'content-length', 'content-encoding', 'connection', 'keep-alive', 'transfer-encoding',
+    'content-length', 'connection', 'keep-alive', 'transfer-encoding',
     'upgrade', 'proxy-connection', 'set-cookie', 'strict-transport-security', ...extraSkip.map((s) => s.toLowerCase()),
   ]);
+  // 透传分支保留原始 content-encoding，只有响应体被解码改写时才剔除
+  if (stripEncoding) {
+    skip.add('content-encoding');
+  }
   // 统一转成键值对数组并收窄取值类型
   const entries: [string, string | string[] | undefined][] = raw instanceof Headers
     ? Array.from(raw.entries()).map(([k, v]): [string, string] => [k, String(v)])
     : Object.entries(raw);
-  // 遍历请求头并过滤跳转头字段
+  // 遍历响应头并过滤跳转头字段
   for (const [k, v] of entries) {
     // 统一转成小写头名
     const lk = k.toLowerCase();
@@ -42,21 +56,69 @@ const sanitizeCookies = (setCookies: string[]): string[] => {
   return setCookies.map((sc) => sc.replace(/;\s*Domain=[^;]+/gi, ''));
 };
 
-const normalizeLocation = (loc: string | undefined): string | undefined => {
+/** 将指向上游 DSH 回环源的同源跳转改写为相对路径；相对路径、协议相对 URL 与外部绝对 URL 原样保留。
+ * @param loc 上游返回的 Location 头
+ * @returns 规范化后的 Location 头
+ */
+export const normalizeLocation = (loc: string | undefined): string | undefined => {
   if (!loc) {
     return loc;
   }
-  if (loc.startsWith(paths.dshOrigin)) {
-    return loc.slice(paths.dshOrigin.length) || '/';
+  if (loc.startsWith('//') || !/^https?:\/\//i.test(loc)) {
+    return loc;
+  }
+  try {
+    const u = new URL(loc);
+    const isLoopback = u.hostname === '127.0.0.1' || u.hostname === 'localhost';
+    if (u.protocol === 'http:' && isLoopback && (u.port || '80') === String(paths.dshPort)) {
+      return (u.pathname || '/') + u.search + u.hash;
+    }
+  } catch {
+    // 解析失败时原样返回
   }
   return loc;
+};
+
+/** 从 Cookie 头中剔除管理后台会话 Cookie，保留 DSH 自身 Cookie。
+ * @param cookieHeader 原始 Cookie 头
+ * @returns 过滤后的 Cookie 头，全部被剔除时返回空串
+ */
+export const stripSessionCookie = (cookieHeader: string | undefined): string => {
+  if (!cookieHeader) {
+    return '';
+  }
+  const kept: string[] = [];
+  for (const part of cookieHeader.split(';')) {
+    const trimmed = part.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const eq = trimmed.indexOf('=');
+    const name = eq === -1 ? trimmed : trimmed.slice(0, eq).trim();
+    if (name === SESSION_COOKIE) {
+      continue;
+    }
+    kept.push(trimmed);
+  }
+  return kept.join('; ');
+};
+
+/** 上游响应中断时的统一收尾：未发响应头时补 502，已发头时结束响应。 */
+const finishUpstreamFailure = (res: ServerResponse, message: string): void => {
+  if (res.headersSent) {
+    if (!res.writableEnded) {
+      try { res.end(); } catch { }
+    }
+    return;
+  }
+  res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end(message);
 };
 
 export const proxy = httpProxy.createProxyServer({
   target: paths.dshOrigin,
   ws: true,
   changeOrigin: true,
-  autoRewrite: true,
   selfHandleResponse: true,
 });
 
@@ -64,6 +126,16 @@ proxy.on('proxyReq', (proxyReq, req) => {
   proxyReq.setHeader('accept-encoding', 'identity');
   if (proxyReq.getHeader('origin') || req.headers.origin) {
     proxyReq.setHeader('origin', paths.dshOrigin);
+  }
+  // 转发给 DSH 时仅剔除管理后台会话 Cookie，保留上游自身 Cookie
+  const headerCookie = proxyReq.getHeader('cookie');
+  const rawCookie = headerCookie !== undefined ? headerCookie : req.headers.cookie;
+  const cookieValue = Array.isArray(rawCookie) ? rawCookie.join('; ') : String(rawCookie || '');
+  const filteredCookie = stripSessionCookie(cookieValue);
+  if (filteredCookie) {
+    proxyReq.setHeader('cookie', filteredCookie);
+  } else {
+    proxyReq.removeHeader('cookie');
   }
 });
 
@@ -76,6 +148,23 @@ proxy.on('proxyRes', (proxyRes, req, res) => {
   }
   const setCookie = rawHeaders['set-cookie'] ? sanitizeCookies(rawHeaders['set-cookie'] as string[]) : undefined;
 
+  // 204/304 与 HEAD 响应不写 body：仅回写头并排空上游流
+  const isHead = String(req.method || '').toUpperCase() === 'HEAD';
+  if (status === 204 || status === 304 || isHead) {
+    const hs = cleanUpstreamHeaders(rawHeaders, [], false);
+    if (setCookie) {
+      hs['set-cookie'] = setCookie;
+    }
+    if (isHead && rawHeaders['content-length']) {
+      hs['content-length'] = String(rawHeaders['content-length']);
+    }
+    proxyRes.on('error', () => { });
+    res.writeHead(status, hs);
+    res.end();
+    proxyRes.resume();
+    return;
+  }
+
   const ct = String(rawHeaders['content-type'] || '').toLowerCase();
   const encoding = String(rawHeaders['content-encoding'] || '').toLowerCase();
   const canTransform = !encoding || encoding === 'identity';
@@ -83,46 +172,76 @@ proxy.on('proxyRes', (proxyRes, req, res) => {
   const isJs = (ct.includes('javascript') || ct.includes('ecmascript')) && canTransform;
 
   if (!isHtml && !isJs) {
-    const hs = cleanUpstreamHeaders(rawHeaders);
+    const hs = cleanUpstreamHeaders(rawHeaders, [], false);
     if (setCookie) {
       hs['set-cookie'] = setCookie;
     }
     if (rawHeaders['content-length']) {
-      hs['content-length'] = rawHeaders['content-length'];
+      hs['content-length'] = String(rawHeaders['content-length']);
     }
+    proxyRes.on('error', () => finishUpstreamFailure(res, '502 Bad Gateway: 上游响应中断'));
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        proxyRes.destroy();
+      }
+    });
     res.writeHead(status, hs);
     proxyRes.pipe(res);
     return;
   }
 
   const chunks: Buffer[] = [];
-  proxyRes.on('data', (c: Buffer) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+  let totalBytes = 0;
+  let overflowed = false;
+  proxyRes.on('data', (c: Buffer) => {
+    if (overflowed) {
+      return;
+    }
+    const buf = Buffer.isBuffer(c) ? c : Buffer.from(c);
+    totalBytes += buf.length;
+    if (totalBytes > MAX_BUFFER_BYTES) {
+      overflowed = true;
+      chunks.length = 0;
+      finishUpstreamFailure(res, '502 Bad Gateway: 上游响应体过大');
+      proxyRes.destroy();
+      return;
+    }
+    chunks.push(buf);
+  });
+  proxyRes.on('error', () => finishUpstreamFailure(res, '502 Bad Gateway: 上游响应中断'));
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      proxyRes.destroy();
+    }
+  });
   proxyRes.on('end', () => {
-    let text = Buffer.concat(chunks).toString('utf8');
+    if (overflowed || res.destroyed) {
+      return;
+    }
+    const joined = Buffer.concat(chunks);
     let out: Buffer;
     if (isHtml) {
-      text = injectIntoHead(text);
-      out = Buffer.from(text, 'utf8');
+      out = Buffer.from(injectIntoHead(joined.toString('utf8')), 'utf8');
     } else {
-      const r = replaceLoopback(text);
+      const r = replaceLoopback(joined.toString('utf8'));
       proxyStats.loopbackCheckedScripts += 1;
       proxyStats.loopbackReplacedCount += r.replaced;
-      out = r.replaced > 0 ? Buffer.from(r.code, 'utf8') : Buffer.concat(chunks);
+      out = r.replaced > 0 ? Buffer.from(r.code, 'utf8') : joined;
     }
+    // 改写后的响应体已解码为明文，剔除 content-encoding 并回写新的 content-length
     const hs = cleanUpstreamHeaders(rawHeaders);
     if (setCookie) {
       hs['set-cookie'] = setCookie;
     }
     hs['content-length'] = String(out.length);
-    res.writeHead(status, hs);
+    if (!res.headersSent) {
+      res.writeHead(status, hs);
+    }
     res.end(out);
   });
-  proxyRes.on('error', () => { if (!res.headersSent) {
-    res.writeHead(502);
-  } res.end(); });
 });
 
-proxy.on('error', (err, req, res) => {
+proxy.on('error', (err, _req, res) => {
   console.error(`[proxy] 上游错误: ${(err as NodeJS.ErrnoException).code || err.message}`);
   const target = res as ServerResponse | import('net').Socket | undefined;
   if (!target) {
@@ -151,7 +270,10 @@ const buildPageFetchHeaders = (req: IncomingMessage, dropCookie: boolean): Recor
     }
   }
   if (!dropCookie && req.headers.cookie) {
-    h.cookie = String(req.headers.cookie);
+    const filtered = stripSessionCookie(String(req.headers.cookie));
+    if (filtered) {
+      h.cookie = filtered;
+    }
   }
   return h;
 };
@@ -214,12 +336,11 @@ export const handlePageRequest = async (req: IncomingMessage, res: ServerRespons
       hs['set-cookie'] = sanitizeCookies(setCookies);
     }
     const rawLoc = hs['location'];
-    // 将 location 头统一收窄为单个字符串或空值
+    // 将 location 头统一收窄为单个字符串或空值，再用与 proxyRes 相同的规则规范化
     const locHeader = Array.isArray(rawLoc) ? rawLoc[0] : rawLoc;
     const loc = normalizeLocation(locHeader);
     if (loc) {
-      try { hs['location'] = new URL(loc, paths.dshOrigin + reqUrl).pathname + new URL(loc, paths.dshOrigin + reqUrl).search; }
-      catch { hs['location'] = loc; }
+      hs['location'] = loc;
     }
     hs['content-length'] = String(out.length);
     hs['cache-control'] = hs['cache-control'] || 'no-store';

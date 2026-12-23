@@ -21,7 +21,7 @@ services:
       # ADMIN_PASSWORD: "please-change-me"
     volumes:
       - dsh-data:/data
-      # 持久化在线安装的多个 DSH 版本程序目录（Docker 会自动将镜像预装版本灌入空卷）
+      # 命名卷持久化在线安装的多个 DSH 版本程序目录（挂载遮盖后由容器入口从镜像 /app/preset-dsh 自动恢复预装版本）
       - dsh-versions:/usr/local/opt/dsh
       # 挂载本地项目目录作为 DSH 默认工作区（按需修改宿主路径）
       # - /path/to/your/project:/work

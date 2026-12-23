@@ -1,7 +1,7 @@
 // 登录页面组件：渲染密码登录表单，登录成功后回跳来源地址
 import { useEffect, useState, type FormEvent } from 'react';
 
-import { useNavigate, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
 
 import { ROUTER_BASENAME, ROUTES } from '@/config/constants';
 import { request } from '@/shared/api/client';
@@ -16,10 +16,12 @@ export function LoginPage() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [params] = useSearchParams();
-  const navigate = useNavigate();
 
   useEffect(() => {
     document.title = `${t('loginTitle')} - ${t('appName')}`;
+    return () => {
+      document.title = t('appName');
+    };
   }, [t]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
@@ -28,13 +30,21 @@ export function LoginPage() {
     setError('');
     try {
       await request('/auth/login', { method: 'POST', body: { password } });
-      // 来源路径统一为站内绝对路径（含 /__admin 前缀或 DSH 根路径）
-      const from = params.get('from') || '';
-      // 仅接受以单斜杠开头且非登录页自身的站内路径，防止开放重定向与循环跳转
-      const safeTarget = from.startsWith('/') && !from.startsWith('//') && !from.startsWith('/\\') && !from.startsWith('/__admin/login')
-        ? from
-        : `${ROUTER_BASENAME}${ROUTES.overview}`;
-      window.location.assign(safeTarget);
+      // 回跳地址按当前 origin 解析校验，剔除跨站与控制字符注入，仅保留同源站内路径
+      const raw = params.get('from') || '';
+      let target = `${ROUTER_BASENAME}${ROUTES.overview}`;
+      if (raw) {
+        try {
+          const url = new URL(raw, window.location.origin);
+          const loginPath = `${ROUTER_BASENAME}${ROUTES.login}`;
+          if ((url.protocol === 'http:' || url.protocol === 'https:') && url.origin === window.location.origin && !url.pathname.startsWith(loginPath)) {
+            target = url.pathname + url.search + url.hash;
+          }
+        } catch {
+          // 无法解析的回跳地址忽略并回退到概览页
+        }
+      }
+      window.location.assign(target);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : '登录失败，请检查密码后重试');
       setSubmitting(false);

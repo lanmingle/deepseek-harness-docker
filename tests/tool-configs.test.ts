@@ -6,7 +6,7 @@ import path from 'node:path';
 import { describe, it, expect, beforeEach, afterEach } from '@rstest/core';
 
 import { reloadConfig } from '../src/server/config';
-import { createCustomProfile, updateCustomProfile, deleteCustomProfile, listCustomProfiles, resolveProfileKey, saveToolProfile, removeAuthorizedPublicKey } from '../src/server/tool-configs';
+import { createCustomProfile, updateCustomProfile, deleteCustomProfile, listCustomProfiles, resolveProfileKey, saveToolProfile, removeAuthorizedPublicKey, readToolProfile, addAuthorizedPublicKey } from '../src/server/tool-configs';
 
 let tmp: string;
 
@@ -36,8 +36,27 @@ describe('tool-configs custom CRUD', () => {
     const resolved = resolveProfileKey(`custom:${meta.id}`);
     expect(resolved.def.path).toBe(meta.path);
 
-    deleteCustomProfile(meta.id, false);
+    deleteCustomProfile(meta.id);
     expect(listCustomProfiles().length).toBe(0);
+  });
+
+  it('删除自定义配置登记时不再删除磁盘文件', () => {
+    const file = path.join(tmp, 'keep-me.conf');
+    fs.writeFileSync(file, 'keep=1\n', 'utf8');
+    const meta = createCustomProfile({ name: '保留文件', path: file, note: '' });
+    deleteCustomProfile(meta.id);
+    expect(fs.existsSync(file)).toBe(true);
+  });
+
+  it('读取工具配置时拒绝目录与超过 5MB 的大文件', () => {
+    const dir = path.join(tmp, 'config-dir');
+    fs.mkdirSync(dir);
+    const dirMeta = createCustomProfile({ name: '目录配置', path: dir, note: '' });
+    expect(() => readToolProfile(`custom:${dirMeta.id}`)).toThrow(/不是普通文件/);
+    const bigFile = path.join(tmp, 'big.conf');
+    fs.writeFileSync(bigFile, Buffer.alloc(5 * 1024 * 1024 + 1, 97));
+    const bigMeta = createCustomProfile({ name: '大文件配置', path: bigFile, note: '' });
+    expect(() => readToolProfile(`custom:${bigMeta.id}`)).toThrow(/超过 5MB/);
   });
 
   it('拒绝非绝对路径的自定义配置路径', () => {
@@ -104,6 +123,36 @@ describe('tool-configs custom CRUD', () => {
     // 软链本身仍存在且指向原目标，真实文件内容已更新
     expect(fs.lstatSync(linkPath).isSymbolicLink()).toBe(true);
     expect(fs.readFileSync(realFile, 'utf8')).toContain('updated');
+  });
+
+  it('授权公钥严格校验：拒绝假串与截断串，合法 ED25519 公钥通过且去重', () => {
+    const oldHome = process.env.HOME;
+    process.env.HOME = tmp;
+    try {
+      const sshDir = path.join(tmp, '.ssh');
+      fs.mkdirSync(sshDir, { recursive: true });
+      const field = (buf: Buffer): Buffer => {
+        const len = Buffer.alloc(4);
+        len.writeUInt32BE(buf.length, 0);
+        return Buffer.concat([len, buf]);
+      };
+      const blob = Buffer.concat([field(Buffer.from('ssh-ed25519')), field(Buffer.alloc(32, 7))]);
+      const validKey = `ssh-ed25519 ${blob.toString('base64')} ci@example`;
+      expect(() => addAuthorizedPublicKey('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey comment')).toThrow(/公钥格式不正确/);
+      const headerOnly = Buffer.concat([field(Buffer.from('ssh-ed25519'))]).toString('base64');
+      expect(() => addAuthorizedPublicKey(`ssh-ed25519 ${headerOnly} truncated`)).toThrow(/公钥格式不正确/);
+      addAuthorizedPublicKey(validKey);
+      addAuthorizedPublicKey(validKey);
+      const lines = fs.readFileSync(path.join(sshDir, 'authorized_keys'), 'utf8').trim().split('\n').filter(Boolean);
+      expect(lines.filter((l) => l === validKey).length).toBe(1);
+    } finally {
+      if (oldHome === undefined) {
+        delete process.env.HOME;
+      }
+      else {
+        process.env.HOME = oldHome;
+      }
+    }
   });
 
   it('删除授权公钥时非法序号被拒绝且不误删现有公钥', () => {

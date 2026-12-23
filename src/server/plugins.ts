@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import semver from 'semver';
 import YAML from 'yaml';
 
 import { classifyCompat, type CompatStatus, type PkgMetaLike } from './compat';
@@ -31,12 +32,32 @@ export const getBundles = (m: ProfileManifest): string[] => {
   return Array.isArray(b) ? b.filter((x): x is string => typeof x === 'string') : [];
 };
 
+/** 读取环境 profile 的 package.json。
+ * 文件不存在返回 null；文件存在但读取或 JSON 解析失败时抛出 400，绝不返回空 dependencies 覆盖原清单。
+ * @param home 环境目录
+ * @returns 解析后的清单对象或 null
+ */
 export const readManifest = (home: string): ProfileManifest | null => {
   const file = path.join(profileDirOf(home), 'package.json');
   if (!fs.existsSync(file)) {
     return null;
   }
-  return readJsonSafe<ProfileManifest>(file, { dependencies: {} });
+  let text: string;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    throw new HttpError(400, '该环境 profile 的 package.json 格式损坏，已拒绝覆盖，请先修复或从备份恢复');
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new HttpError(400, '该环境 profile 的 package.json 格式损坏，已拒绝覆盖，请先修复或从备份恢复');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new HttpError(400, '该环境 profile 的 package.json 格式损坏，已拒绝覆盖，请先修复或从备份恢复');
+  }
+  return parsed as ProfileManifest;
 };
 
 export const writeManifest = (home: string, m: ProfileManifest): void => {
@@ -68,6 +89,50 @@ export const extractPackageName = (spec: string): string | null => {
   return /^[a-zA-Z0-9._~-]+$/.test(name) ? name : null;
 };
 
+const stripBoxLine = (line: string): string => {
+  return line
+    .replace(/\u00a0/g, ' ')
+    .replace(/[│┃]/g, ' ')
+    .replace(/[╭╮╰╯─━═]/g, ' ')
+    .replace(/^\s*\|/, '')
+    .replace(/\|\s*$/, '');
+};
+
+const isBoxedRawLine = (line: string): boolean => {
+  return /[│┃]/.test(line) || /^\s*\|.*\|\s*$/.test(line);
+};
+
+/** 规范化 Ignored build scripts 输出中的单个候选包名，剥离引号、句尾标点与附带说明。
+ * @param raw 原始片段
+ * @returns 规范化后的包名或 null
+ */
+const normalizePendingPkgToken = (raw: string): string | null => {
+  let s = String(raw || '').trim();
+  s = s.replace(/^["'`]+/, '').replace(/["'`]+$/, '');
+  if (!s) {
+    return null;
+  }
+  // 截断附着的中文或全角说明文本
+  s = s.replace(/[\u3000-\u303f\uff00-\uffef\u4e00-\u9fff].*$/u, '');
+  s = s.replace(/[.。;；,，、:：!！?？]+$/g, '');
+  if (!s) {
+    return null;
+  }
+  const name = extractPackageName(s);
+  if (!name || name.startsWith('-')) {
+    return null;
+  }
+  return name;
+};
+
+const trimInstructionTail = (segment: string): string => {
+  return segment.replace(/(?:[.。;；!！]\s*|\s{2,})(?:Run\b|To approve\b|Use\b|Hint\b|pnpm\b|运行|执行|请).*$/i, '');
+};
+
+/** 分析插件安装输出，识别版本不兼容与待审批构建脚本。
+ * @param output CLI 输出文本
+ * @returns 分析结果，kind 为 incompatible-version、pending-builds 或 other
+ */
 export const analyzePluginError = (output: string): { kind: string; pendingBuilds?: string[] } => {
   const text = output || '';
   if (/incompatible[- ]version|incompatible with .*dsh|版本不兼容|engines\.dsh/i.test(text) && /refus|reject|denied|incompatib|不支持|不兼容/i.test(text)) {
@@ -75,28 +140,65 @@ export const analyzePluginError = (output: string): { kind: string; pendingBuild
   }
   if (/Ignored build scripts|ERR_PNPM_IGNORED_BUILDS|ignored builds|build scripts.*not been run/i.test(text)) {
     const pkgs = new Set<string>();
-    const colonMatch = text.match(/Ignored build scripts:\s*([^\n]+)/i);
-    if (colonMatch) {
-      for (const part of colonMatch[1].split(/[,，]/)) {
-        const p = part.trim().replace(/["'`]/g, '');
-        if (extractPackageName(p) && !p.includes('/')) {
-          pkgs.add(p);
+    const lines = text.replace(/\r/g, '').split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const cleaned = stripBoxLine(lines[i]);
+      const header = cleaned.match(/Ignored build scripts\s*[:：]\s*(.*)$/i);
+      if (!header) {
+        continue;
+      }
+      const segments: string[] = [];
+      const inline = trimInstructionTail(header[1] || '').trim();
+      if (inline) {
+        segments.push(inline);
+      }
+      // 收集后续缩进或位于边框内的续行，遇到空行/非缩进行/操作说明行即停止
+      for (let j = i + 1; j < lines.length; j++) {
+        const rawNext = lines[j];
+        if (!rawNext.trim()) {
+          break;
         }
-        else if (p.startsWith('@') && extractPackageName(p)) {
-          pkgs.add(p);
+        const boxed = isBoxedRawLine(rawNext);
+        if (!boxed && !/^\s+\S/.test(rawNext)) {
+          break;
+        }
+        const nextContent = stripBoxLine(rawNext).trim();
+        if (!nextContent) {
+          break;
+        }
+        if (/^(?:Run\b|To approve\b|Use\b|Hint\b|pnpm\b|运行|执行|请)/i.test(nextContent)) {
+          break;
+        }
+        if (/ignored build scripts/i.test(nextContent)) {
+          break;
+        }
+        segments.push(trimInstructionTail(nextContent).trim());
+      }
+      for (const seg of segments) {
+        if (!seg) {
+          continue;
+        }
+        for (const part of seg.split(/[,，]+/)) {
+          for (const token of part.split(/\s+/)) {
+            const name = normalizePendingPkgToken(token);
+            if (name) {
+              pkgs.add(name);
+            }
+          }
         }
       }
     }
     const re = /["']((?:@[a-zA-Z0-9._-]+\/)?[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9._-]+)?)["']/g;
-    for (const line of text.split('\n')) {
+    for (const line of lines) {
       if (!/allowBuilds|onlyBuiltDependencies|Ignored build/i.test(line)) {
         continue;
       }
+      re.lastIndex = 0;
       let m: RegExpExecArray | null;
       while ((m = re.exec(line)) !== null) {
-        const candidate = m[1];
-        if (extractPackageName(candidate)) {
-          pkgs.add(candidate);
+        const name = normalizePendingPkgToken(m[1]);
+        if (name) {
+          pkgs.add(name);
         }
       }
     }
@@ -105,10 +207,15 @@ export const analyzePluginError = (output: string): { kind: string; pendingBuild
   return { kind: 'other' };
 };
 
+const RESERVED_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 export const readExemptions = (home: string): Record<string, string[]> => {
   const raw = readJsonSafe<Record<string, unknown>>(path.join(profileDirOf(home), 'compatibility.json'), {});
   const out: Record<string, string[]> = {};
   for (const [k, v] of Object.entries(raw || {})) {
+    if (RESERVED_OBJECT_KEYS.has(k)) {
+      continue;
+    }
     if (Array.isArray(v)) {
       out[k] = v.filter((x): x is string => typeof x === 'string');
     }
@@ -123,11 +230,54 @@ interface SetExemptionOptions {
   grant: boolean;
 }
 
+const validateExemptionKey = (raw: string): { name: string; version: string } => {
+  const key = typeof raw === 'string' ? raw : '';
+  if (!key || /[\s\u0000-\u001f\u007f]/.test(key) || key.length > 500) {
+    throw new HttpError(400, '豁免键必须是非空且不含空白或控制字符的「包名@精确版本」');
+  }
+  const at = key.lastIndexOf('@');
+  if (at <= 0) {
+    throw new HttpError(400, '豁免键必须包含精确版本号，格式为「包名@精确版本」');
+  }
+  const name = key.slice(0, at);
+  const version = key.slice(at + 1);
+  if (RESERVED_OBJECT_KEYS.has(key) || RESERVED_OBJECT_KEYS.has(name) || extractPackageName(name) !== name) {
+    throw new HttpError(400, `非法豁免键包名: ${name}`);
+  }
+  if (!semver.valid(version)) {
+    throw new HttpError(400, `豁免键必须使用精确版本号: ${version || '(空)'}`);
+  }
+  return { name, version };
+};
+
+const validateDshVersions = (dshVersions: string[]): string[] => {
+  const list = Array.isArray(dshVersions) ? dshVersions : [];
+  const out: string[] = [];
+  for (const raw of list) {
+    const v = typeof raw === 'string' ? raw.trim() : '';
+    if (!v) {
+      continue;
+    }
+    if (/[\s\u0000-\u001f\u007f]/.test(v) || v.length > 128 || (!semver.valid(v) && !/^[0-9A-Za-z][0-9A-Za-z._+-]*$/.test(v))) {
+      throw new HttpError(400, `非法的 DSH 版本号: ${v}`);
+    }
+    if (!out.includes(v)) {
+      out.push(v);
+    }
+  }
+  if (out.length === 0) {
+    throw new HttpError(400, '至少需要提供一个有效的 DSH 版本号');
+  }
+  return out;
+};
+
 export const setExemption = (params: SetExemptionOptions): Record<string, string[]> => {
   const { home, pkgVersionKey, dshVersions, grant } = params;
+  validateExemptionKey(pkgVersionKey);
+  const versions = validateDshVersions(dshVersions);
   const all = readExemptions(home);
   const cur = new Set(all[pkgVersionKey] || []);
-  for (const v of dshVersions) {
+  for (const v of versions) {
     if (grant) {
       cur.add(v);
     } else {
@@ -136,8 +286,7 @@ export const setExemption = (params: SetExemptionOptions): Record<string, string
   }
   if (cur.size > 0) {
     all[pkgVersionKey] = Array.from(cur);
-  }
-  else {
+  } else {
     delete all[pkgVersionKey];
   }
   atomicWriteJson(path.join(profileDirOf(home), 'compatibility.json'), all);
@@ -145,33 +294,148 @@ export const setExemption = (params: SetExemptionOptions): Record<string, string
 };
 
 const FALLBACK_PROTECTED = new Set(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-app-boot']);
-const officialCache = new Map<string, Promise<{ optionals: string[]; protectedPlugins: string[] }>>();
 
-const loadOfficialMeta = async (dshVersion: string): Promise<{ optionals: string[]; protectedPlugins: string[] }> => {
-  if (officialCache.has(dshVersion)) {
-    return officialCache.get(dshVersion)!;
+interface OfficialMeta {
+  optionals: string[];
+  protectedPlugins: string[];
+}
+
+// 仅缓存成功解析结果，失败兜底结果不长期缓存以便程序目录恢复后可重试
+const officialCache = new Map<string, Promise<OfficialMeta>>();
+
+const pickExportEntry = (exportsField: unknown): string | null => {
+  if (typeof exportsField === 'string') {
+    return exportsField;
   }
-  const p = (async () => {
-    try {
-      const req = createRequire(path.join(dshPkgDir(dshVersion), 'package.json'));
-      let mainPath: string;
-      try { mainPath = req.resolve('@deepseek-ai/dsh-official-bundles'); }
-      catch { mainPath = path.join(dshPkgDir(dshVersion), 'node_modules', '@deepseek-ai', 'dsh-official-bundles', 'package.json'); }
-      let mod: { OPTIONAL_BUNDLES?: unknown; PROTECTED_PLUGINS?: unknown };
-      try {
-        mod = req('@deepseek-ai/dsh-official-bundles');
-      } catch {
-        mod = await import(/* rspackIgnore: true */ pathToFileURL(mainPath).href);
+  if (!exportsField || typeof exportsField !== 'object' || Array.isArray(exportsField)) {
+    return null;
+  }
+  const obj = exportsField as Record<string, unknown>;
+  const preferredKeys = ['.', 'import', 'node', 'default', 'require'];
+  for (const key of preferredKeys) {
+    if (Object.prototype.hasOwnProperty.call(obj, key)) {
+      const found = pickExportEntry(obj[key]);
+      if (found) {
+        return found;
       }
-      const optionals = Array.isArray(mod.OPTIONAL_BUNDLES) ? mod.OPTIONAL_BUNDLES.filter((x: unknown): x is string => typeof x === 'string') : [];
-      const protectedPlugins = Array.isArray(mod.PROTECTED_PLUGINS) ? mod.PROTECTED_PLUGINS.filter((x: unknown): x is string => typeof x === 'string') : [];
-      return { optionals, protectedPlugins };
-    } catch {
-      return { optionals: [], protectedPlugins: Array.from(FALLBACK_PROTECTED) };
     }
-  })();
-  officialCache.set(dshVersion, p);
-  return p;
+  }
+  for (const [key, value] of Object.entries(obj)) {
+    if (key === './package.json') {
+      continue;
+    }
+    const found = pickExportEntry(value);
+    if (found) {
+      return found;
+    }
+  }
+  return null;
+};
+
+const resolveOfficialEntryFromPkg = (dshVersion: string): string | null => {
+  try {
+    const pkgRoot = path.join(dshPkgDir(dshVersion), 'node_modules', '@deepseek-ai', 'dsh-official-bundles');
+    const pkg = readJsonSafe<{ main?: unknown; module?: unknown; exports?: unknown }>(path.join(pkgRoot, 'package.json'), {});
+    const candidates: string[] = [];
+    if (typeof pkg.main === 'string' && pkg.main.trim()) {
+      candidates.push(pkg.main);
+    }
+    const exportEntry = pickExportEntry(pkg.exports);
+    if (exportEntry) {
+      candidates.push(exportEntry);
+    }
+    if (typeof pkg.module === 'string' && pkg.module.trim()) {
+      candidates.push(pkg.module);
+    }
+    for (const rel of ['index.js', 'index.mjs', 'index.cjs', 'dist/index.js', 'dist/index.mjs', 'lib/index.js']) {
+      candidates.push(rel);
+    }
+    for (const rel of candidates) {
+      const resolved = path.resolve(pkgRoot, rel);
+      try {
+        if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (path.basename(resolved) === 'package.json' || /\.json$/i.test(resolved)) {
+        continue;
+      }
+      return resolved;
+    }
+  } catch { }
+  return null;
+};
+
+const asStringArray = (v: unknown): string[] | null => {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : null;
+};
+
+const parseOfficialMetaModule = (mod: unknown): OfficialMeta | null => {
+  if (!mod || (typeof mod !== 'object' && typeof mod !== 'function')) {
+    return null;
+  }
+  const root = mod as Record<string, unknown>;
+  const candidates: Record<string, unknown>[] = [];
+  const def = root.default;
+  if (def && typeof def === 'object') {
+    candidates.push(def as Record<string, unknown>);
+  }
+  candidates.push(root);
+  let optionals: string[] | null = null;
+  let protectedPlugins: string[] | null = null;
+  for (const c of candidates) {
+    if (!optionals) {
+      optionals = asStringArray(c.OPTIONAL_BUNDLES);
+    }
+    if (!protectedPlugins) {
+      protectedPlugins = asStringArray(c.PROTECTED_PLUGINS);
+    }
+  }
+  if (!optionals && !protectedPlugins) {
+    return null;
+  }
+  return { optionals: optionals || [], protectedPlugins: protectedPlugins || [] };
+};
+
+const loadOfficialMeta = async (dshVersion: string): Promise<OfficialMeta> => {
+  const cached = officialCache.get(dshVersion);
+  if (cached) {
+    return cached;
+  }
+  const fallback: OfficialMeta = { optionals: [], protectedPlugins: Array.from(FALLBACK_PROTECTED) };
+  try {
+    const req = createRequire(path.join(dshPkgDir(dshVersion), 'package.json'));
+    let mainPath: string | null = null;
+    try {
+      const resolved = req.resolve('@deepseek-ai/dsh-official-bundles');
+      if (path.basename(resolved) !== 'package.json') {
+        mainPath = resolved;
+      }
+    } catch { }
+    if (!mainPath) {
+      mainPath = resolveOfficialEntryFromPkg(dshVersion);
+    }
+    if (!mainPath) {
+      return fallback;
+    }
+    let mod: unknown;
+    try {
+      mod = req('@deepseek-ai/dsh-official-bundles');
+    } catch {
+      mod = await import(/* rspackIgnore: true */ pathToFileURL(mainPath).href);
+    }
+    const parsed = parseOfficialMetaModule(mod);
+    if (!parsed) {
+      return fallback;
+    }
+    const success = Promise.resolve(parsed);
+    officialCache.set(dshVersion, success);
+    return parsed;
+  } catch {
+    return fallback;
+  }
 };
 
 /** 已安装包 package.json 中的业务字段结构 */
@@ -227,12 +491,14 @@ interface PluginListItem {
   hasPendingBuildsHint?: boolean;
   /** 包简介 */
   description?: string;
+  /** 依赖目录缺失或 package.json 损坏时标记，供前端提示 */
+  missing?: boolean;
 }
 
 export const listPluginsForHome = async (home: string, dshVersion: string) => {
   const m = readManifest(home);
   if (!m) {
-    return { initialized: false, plugins: [] as PluginListItem[], optionals: [] as PluginListItem[], core: [] as PluginListItem[] };
+    return { initialized: false, plugins: [] as PluginListItem[], optionals: [] as PluginListItem[], core: [] as PluginListItem[], protectedSet: [] as string[] };
   }
   const deps = m.dependencies || {};
   const bundles = getBundles(m);
@@ -243,11 +509,13 @@ export const listPluginsForHome = async (home: string, dshVersion: string) => {
   for (const [name, spec] of Object.entries(deps)) {
     const pj = readPkgJsonAt(path.join(profileDirOf(home), 'node_modules', name, 'package.json'));
     const isBundle = Boolean(pj?.dsh?.bundle || pj?.dsh?.bundlePatch);
-    if (!bundles.includes(name) && !isBundle && !pj?.dsh?.client) {
+    // 正常读取到 package.json 时才按 bundle/client 过滤普通依赖；缺失项必须展示以便排查与卸载
+    if (pj && !bundles.includes(name) && !isBundle && !pj.dsh?.client) {
       continue;
     }
-    const version = pj?.version || String(spec).replace(/^[\^~]/, '');
-    const c = classifyCompat(dshVersion, pj || {}, exemptions[`${name}@${version}`]);
+    const version = pj?.version || String(spec ?? '').replace(/^[\^~]/, '');
+    const exemptionKey = `${name}@${version}`;
+    const c = pj ? classifyCompat(dshVersion, pj, exemptions[exemptionKey]) : classifyCompat(dshVersion, {});
     plugins.push({
       name,
       version,
@@ -258,9 +526,11 @@ export const listPluginsForHome = async (home: string, dshVersion: string) => {
       requirement: c.requirement,
       hasBundle: isBundle,
       protected: false,
-      exemptions: exemptions[`${name}@${version}`] || [],
+      exemptions: exemptions[exemptionKey] || [],
       allExemptionsForPackage: Object.entries(exemptions).filter(([k]) => k.startsWith(`${name}@`)).map(([k, v]) => ({ key: k, versions: v })),
       hasPendingBuildsHint: false,
+      description: pj?.description || '',
+      missing: pj ? undefined : true,
     });
   }
   plugins.sort((a, b) => a.name.localeCompare(b.name));
@@ -288,7 +558,13 @@ export const listPluginsForHome = async (home: string, dshVersion: string) => {
   const protectedSet = new Set([...meta.protectedPlugins, ...FALLBACK_PROTECTED]);
   const core: PluginListItem[] = bundles
     .filter((b) => !listed.has(b))
-    .map((name) => ({ name, version: dshVersion, enabled: true, kind: 'core', protected: true }));
+    .map((name) => ({
+      name,
+      version: resolveOptionalVersion(dshVersion, name),
+      enabled: true,
+      kind: 'core',
+      protected: protectedSet.has(name),
+    }));
 
   return { initialized: true, plugins, optionals, core, protectedSet: Array.from(protectedSet) };
 };
@@ -334,23 +610,70 @@ const runOfficialCli = async (params: RunOfficialCliOptions): Promise<{ code: nu
   return { code, output: lines.join('\n') };
 };
 
-const snapshotFiles = (files: string[]): Map<string, string | null> => {
+/** 读取指定文件列表的快照；仅 ENOENT 记为不存在，其它读取异常直接抛出中止操作。
+ * @param files 文件绝对路径列表
+ * @returns 文件路径到文本内容的映射（不存在为 null）
+ */
+export const snapshotFiles = (files: string[]): Map<string, string | null> => {
   const map = new Map<string, string | null>();
   for (const f of files) {
-    try { map.set(f, fs.readFileSync(f, 'utf8')); } catch { map.set(f, null); }
+    try {
+      map.set(f, fs.readFileSync(f, 'utf8'));
+    } catch (e) {
+      if (e instanceof Error && (e as NodeJS.ErrnoException).code === 'ENOENT') {
+        map.set(f, null);
+      } else {
+        throw e;
+      }
+    }
   }
   return map;
 };
 
-const restoreSnapshot = (snap: Map<string, string | null>): void => {
+/** 按快照原子恢复文件（同目录临时文件 + renameSync），并汇总所有失败项。
+ * @param snap snapshotFiles 生成的快照映射
+ * @returns 恢复失败说明列表，空数组表示全部成功
+ */
+export const restoreSnapshot = (snap: Map<string, string | null>): string[] => {
+  const failures: string[] = [];
   for (const [f, content] of snap) {
+    let tmp: string | null = null;
     try {
       if (content === null) {
         fs.rmSync(f, { force: true });
+      } else {
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        tmp = `${f}.restore-tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+        fs.writeFileSync(tmp, content, 'utf8');
+        fs.renameSync(tmp, f);
+        tmp = null;
       }
-      else { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, content, 'utf8'); }
-    } catch { }
+    } catch (e) {
+      if (tmp) {
+        try { fs.rmSync(tmp, { force: true }); } catch { }
+      }
+      failures.push(`${path.basename(f)}: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
+  return failures;
+};
+
+interface RollbackSnapshotParams {
+  snap: Map<string, string | null>;
+  task: Task;
+  logPrefix: string;
+}
+
+const rollbackSnapshotForTask = (params: RollbackSnapshotParams): string => {
+  const { snap, task, logPrefix } = params;
+  const failures = restoreSnapshot(snap);
+  if (failures.length > 0) {
+    const detail = `回滚未完全成功: ${failures.join('; ')}`;
+    appendTaskLog(task, `${logPrefix}，但${detail}`);
+    return `；${detail}`;
+  }
+  appendTaskLog(task, `${logPrefix}完成`);
+  return '';
 };
 
 export interface InstallOutcome {
@@ -380,34 +703,50 @@ export const installPluginOnHome = async (params: InstallPluginOnHomeOptions): P
   const lockFile = path.join(profileDirOf(home), 'pnpm-lock.yaml');
   const wsFile = path.join(profileDirOf(home), 'pnpm-workspace.yaml');
   const beforeFiles = [pkgJsonFile, lockFile, wsFile];
-  const snap = snapshotFiles(beforeFiles);
-  onTaskCancel(task, () => restoreSnapshot(snap));
-
+  // 清单损坏时 readManifest 抛出 400，拒绝在坏清单上继续安装覆盖
   const beforeM = readManifest(home) || { dependencies: {} };
   const beforeDeps = new Set(Object.keys(beforeM.dependencies || {}));
+  let snap: Map<string, string | null>;
+  try {
+    snap = snapshotFiles(beforeFiles);
+  } catch (e) {
+    return { ok: false, code: 'snapshot-failed', error: `读取 profile 文件快照失败，已中止安装: ${e instanceof Error ? e.message : String(e)}` };
+  }
 
   const tail = ['add', cleanSpec];
   if (opts.saveExact !== false) {
     tail.push('--save-exact');
   }
-  const isCancelled = () => task.status === 'cancelled';
+
   let res: { code: number; output: string };
   try {
     res = await runOfficialCli({ home: home, dshVersion: dshVersion, tailArgs: tail, task: task });
   } catch (e) {
-    restoreSnapshot(snap);
-    return { ok: false, error: (e instanceof Error ? e.message : String(e)), outputTail: (e instanceof Error ? e.message : String(e)) };
+    const rollbackNote = rollbackSnapshotForTask({ snap, task, logPrefix: '[manager] 安装异常中止，已回滚 profile 快照' });
+    const reason = e instanceof Error ? e.message : String(e);
+    if (task.status === 'cancelled') {
+      return { ok: false, code: 'cancelled', error: `任务已取消${rollbackNote}` };
+    }
+    return { ok: false, code: 'cli-error', error: `${reason}${rollbackNote}`, outputTail: reason };
   }
-  if (isCancelled()) {
-    restoreSnapshot(snap);
-    return { ok: false, code: 'cancelled', error: '任务已取消' };
+  // 子进程已结束退出后再按任务状态统一回滚，不在取消钩子里执行文件恢复
+  if (task.status === 'cancelled') {
+    const rollbackNote = rollbackSnapshotForTask({ snap, task, logPrefix: '[manager] 安装已取消，已回滚 profile 快照' });
+    return { ok: false, code: 'cancelled', error: `任务已取消${rollbackNote}` };
   }
   if (res.code !== 0) {
-    if (isCancelled()) {
-      restoreSnapshot(snap);
-    }
+    const rollbackNote = rollbackSnapshotForTask({ snap, task, logPrefix: '[manager] 安装失败，已回滚 profile 快照' });
     const analysis = analyzePluginError(res.output);
-    return { ok: false, code: analysis.kind, analysis, error: analysis.kind === 'incompatible-version' ? '插件声明的 DSH 版本范围与当前环境不兼容' : '安装失败，请查看任务输出日志', outputTail: res.output.slice(-3000) };
+    const baseError = analysis.kind === 'incompatible-version'
+      ? '插件声明的 DSH 版本范围与当前环境不兼容'
+      : '安装失败，请查看任务输出日志';
+    return {
+      ok: false,
+      code: analysis.kind,
+      analysis,
+      error: `${baseError}${rollbackNote}`,
+      outputTail: res.output.slice(-3000),
+    };
   }
 
   const afterM = readManifest(home) || { dependencies: {} };
@@ -429,117 +768,304 @@ interface RemovePluginsOnHomeOptions {
   dshVersion: string;
   names: string[];
   task: Task;
+  protectedNames?: string[];
 }
+
+interface RemoveRecoveryParams {
+  home: string;
+  name: string;
+  wasEnabled: boolean;
+  snap: Map<string, string | null>;
+  task: Task;
+}
+
+interface RemoveRecoveryResult {
+  /** 依赖是否已经不存在（视为卸载成功） */
+  removed: boolean;
+  /** 回滚异常说明，成功恢复时为空串 */
+  reasonSuffix: string;
+}
+
+/** 卸载失败或取消后的统一恢复：依赖仍在时回滚快照，快照回滚失败则尽量恢复 bundles 启用记录。
+ * @param params 恢复所需上下文
+ * @returns 是否已移除以及回滚异常说明
+ */
+const recoverFailedRemove = (params: RemoveRecoveryParams): RemoveRecoveryResult => {
+  const { home, name, wasEnabled, snap, task } = params;
+  let stillDep = true;
+  try {
+    const m = readManifest(home);
+    stillDep = Boolean(m?.dependencies && Object.prototype.hasOwnProperty.call(m.dependencies, name));
+  } catch {
+    stillDep = true;
+  }
+  if (!stillDep) {
+    return { removed: true, reasonSuffix: '' };
+  }
+  const failures = restoreSnapshot(snap);
+  const notes: string[] = [];
+  if (failures.length > 0) {
+    notes.push(`回滚未完全成功: ${failures.join('; ')}`);
+    if (wasEnabled) {
+      try {
+        const m = readManifest(home);
+        if (m) {
+          const cur = getBundles(m);
+          if (!cur.includes(name)) {
+            writeBundles(home, [...cur, name]);
+            notes.push('已尽量恢复 bundles 启用记录');
+          }
+        }
+      } catch (e) {
+        notes.push(`恢复启用记录失败: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+  }
+  if (notes.length > 0) {
+    appendTaskLog(task, `[manager] 卸载 ${name} 失败后的恢复异常: ${notes.join('；')}`);
+    return { removed: false, reasonSuffix: `（${notes.join('；')}）` };
+  }
+  appendTaskLog(task, `[manager] 卸载 ${name} 失败，已回滚 profile 快照与启用状态`);
+  return { removed: false, reasonSuffix: '' };
+};
+
+// 任务状态在 await 期间可能被取消，用辅助函数读取避免 TS 控制流窄化误判
+const isTaskCancelled = (task: { status: string }): boolean => task.status === 'cancelled';
 
 export const removePluginsOnHome = async (params: RemovePluginsOnHomeOptions): Promise<{ succeeded: string[]; failed: { name: string; reason: string }[] }> => {
   const { home, dshVersion, names, task } = params;
   const succeeded: string[] = [];
   const failed: { name: string; reason: string }[] = [];
-  for (const name of names) {
+  const meta = await loadOfficialMeta(dshVersion);
+  const protectedSet = new Set([...FALLBACK_PROTECTED, ...meta.protectedPlugins, ...(params.protectedNames || [])]);
+  const pkgJsonFile = path.join(profileDirOf(home), 'package.json');
+  const lockFile = path.join(profileDirOf(home), 'pnpm-lock.yaml');
+  const wsFile = path.join(profileDirOf(home), 'pnpm-workspace.yaml');
+  const snapFiles = [pkgJsonFile, lockFile, wsFile];
+
+  for (const rawName of names) {
+    if (isTaskCancelled(task)) {
+      break;
+    }
+    const name = String(rawName ?? '').trim();
+    if (!name || name.startsWith('-') || /\s/.test(name) || name.length > 300 || extractPackageName(name) !== name) {
+      failed.push({ name: name || String(rawName ?? ''), reason: '非法插件包名' });
+      continue;
+    }
+    if (protectedSet.has(name)) {
+      failed.push({ name, reason: '受保护的核心组件不可卸载' });
+      continue;
+    }
+    let snap: Map<string, string | null> = new Map<string, string | null>();
+    let wasEnabled = false;
     try {
-      const cur = getBundles(readManifest(home) || {});
-      const wasEnabled = cur.includes(name);
+      const mBefore = readManifest(home);
+      const cur = getBundles(mBefore || {});
+      wasEnabled = cur.includes(name);
+      const depExists = Boolean(mBefore?.dependencies && Object.prototype.hasOwnProperty.call(mBefore.dependencies, name));
+      if (!depExists) {
+        if (wasEnabled && mBefore) {
+          // 依赖已不存在但 bundles 仍有残留引用，仅清理启用记录
+          writeBundles(home, cur.filter((b) => b !== name));
+          succeeded.push(name);
+        } else {
+          failed.push({ name, reason: '插件未安装或不存在' });
+        }
+        continue;
+      }
+      snap = snapshotFiles(snapFiles);
+    } catch (e) {
+      failed.push({ name, reason: e instanceof Error ? e.message : String(e) });
+      continue;
+    }
+
+    let unregisterCancel: (() => void) | null = null;
+    const cancelHook = () => {
+      if (task.endedAt) {
+        return;
+      }
+      const fails = restoreSnapshot(snap);
+      if (fails.length > 0) {
+        appendTaskLog(task, `[manager] 取消卸载 ${name} 时回滚快照未完全成功: ${fails.join('; ')}`);
+      }
+    };
+    const hookRet: unknown = onTaskCancel(task, cancelHook);
+    if (typeof hookRet === 'function') {
+      const unregister = hookRet as () => void;
+      unregisterCancel = () => {
+        unregister();
+        unregisterCancel = null;
+      };
+    }
+    try {
       if (wasEnabled) {
-        writeBundles(home, cur.filter((b) => b !== name));
+        const mNow = readManifest(home);
+        if (mNow) {
+          writeBundles(home, getBundles(mNow).filter((b) => b !== name));
+        }
       }
       const res = await runOfficialCli({ home: home, dshVersion: dshVersion, tailArgs: ['remove', name], task: task });
+      if (unregisterCancel) {
+        unregisterCancel();
+      }
+      if (isTaskCancelled(task)) {
+        const rec = recoverFailedRemove({ home, name, wasEnabled, snap, task });
+        failed.push({ name, reason: `任务已取消${rec.removed ? '（依赖已被移除）' : rec.reasonSuffix}` });
+        break;
+      }
       if (res.code !== 0) {
-        const m = readManifest(home);
-        const stillDep = Boolean(m?.dependencies && Object.prototype.hasOwnProperty.call(m.dependencies, name));
-        if (stillDep) {
-          // 卸载失败且依赖仍存在时恢复原启用状态，避免插件被意外停用
-          if (wasEnabled && m) {
-            writeBundles(home, Array.from(new Set([...getBundles(m), name])));
-          }
-          failed.push({ name, reason: `pnpm remove 退出码 ${res.code}` });
-        }
-        else {
+        const rec = recoverFailedRemove({ home, name, wasEnabled, snap, task });
+        if (rec.removed) {
           succeeded.push(name);
+        } else {
+          failed.push({ name, reason: `pnpm remove 退出码 ${res.code}${rec.reasonSuffix}` });
         }
       } else {
         succeeded.push(name);
       }
     } catch (e) {
-      failed.push({ name, reason: (e instanceof Error ? e.message : String(e)) });
+      if (unregisterCancel) {
+        unregisterCancel();
+      }
+      if (isTaskCancelled(task)) {
+        const rec = recoverFailedRemove({ home, name, wasEnabled, snap, task });
+        failed.push({ name, reason: `任务已取消${rec.removed ? '（依赖已被移除）' : rec.reasonSuffix}` });
+        break;
+      }
+      const rec = recoverFailedRemove({ home, name, wasEnabled, snap, task });
+      if (rec.removed) {
+        succeeded.push(name);
+      } else {
+        failed.push({ name, reason: `${e instanceof Error ? e.message : String(e)}${rec.reasonSuffix}` });
+      }
+    } finally {
+      if (unregisterCancel) {
+        unregisterCancel();
+      }
     }
   }
   return { succeeded, failed };
 };
 
-export const setToggleBundles = (home: string, changes: { name: string; enabled: boolean; kind?: string }[], protectedNames: string[] = []): { rejected: string[] } => {
+export interface ToggleBundlesResult {
+  rejected: string[];
+  reasons: Record<string, string>;
+}
+
+interface SetToggleBundlesParams {
+  home: string;
+  changes: { name: string; enabled: boolean; kind?: string }[];
+  /** 服务端受保护核心包名 */
+  protectedNames?: string[];
+  /** 可启用的合法插件包名集合（不传时按环境依赖与现有 bundles 判定） */
+  availableNames?: string[];
+}
+
+/** 批量启用/停用 profile bundles。
+ * @param params 开关变更与校验上下文
+ * @returns 被拒绝的包名列表及对应原因
+ */
+export const setToggleBundles = (params: SetToggleBundlesParams): ToggleBundlesResult => {
+  const { home, changes, protectedNames = [], availableNames } = params;
   const m = readManifest(home);
   if (!m) {
     throw new HttpError(400, '该环境 profile 尚未初始化');
   }
   const rejected: string[] = [];
-  let bundles = getBundles(m);
+  const reasons: Record<string, string> = {};
+  const reject = (name: string, reason: string): void => {
+    if (!rejected.includes(name)) {
+      rejected.push(name);
+    }
+    reasons[name] = reason;
+  };
+  const beforeBundles = getBundles(m);
+  let bundles = beforeBundles.slice();
   const protectedSet = new Set([...protectedNames, ...FALLBACK_PROTECTED]);
+  const deps = m.dependencies || {};
+  const availableSet = availableNames ? new Set(availableNames) : null;
   for (const ch of changes) {
     // 忽略结构无效的开关项，避免写入异常包名
     if (!ch || typeof ch.name !== 'string' || !ch.name.trim()) {
       continue;
     }
-    // 核心组件不可禁用：同时依据客户端 kind 与服务端保护集判定，不信任单一客户端字段
-    if (ch.kind === 'core' || protectedSet.has(ch.name)) {
+    const name = ch.name.trim();
+    if (protectedSet.has(name)) {
       if (!ch.enabled) {
-        rejected.push(ch.name);
+        reject(name, '受保护的核心组件不可禁用');
+      } else if (!bundles.includes(name)) {
+        bundles.push(name);
       }
       continue;
     }
     if (ch.enabled) {
-      if (!bundles.includes(ch.name)) {
-        bundles.push(ch.name);
+      const exists = bundles.includes(name) || (availableSet ? availableSet.has(name) : Object.prototype.hasOwnProperty.call(deps, name));
+      if (!exists) {
+        reject(name, '插件未安装或不存在');
+        continue;
+      }
+      if (!bundles.includes(name)) {
+        bundles.push(name);
       }
     } else {
-      bundles = bundles.filter((b) => b !== ch.name);
+      bundles = bundles.filter((b) => b !== name);
     }
   }
-  writeBundles(home, bundles);
-  return { rejected };
+  const changed = bundles.length !== beforeBundles.length || bundles.some((b, i) => b !== beforeBundles[i]);
+  if (changed) {
+    writeBundles(home, bundles);
+  }
+  return { rejected, reasons };
 };
 
+/** 将构建脚本许可写入 pnpm-workspace.yaml 的 allowBuilds 映射，保留其它字段。
+ * YAML 解析失败时抛出 400 拒绝覆盖。
+ */
 export const approveBuildScripts = (home: string, keys: string[]): void => {
   const file = path.join(profileDirOf(home), 'pnpm-workspace.yaml');
-  let doc: { allowBuilds?: Record<string, boolean> } & Record<string, unknown> = {};
+  let doc: Record<string, unknown> = {};
   if (fs.existsSync(file)) {
-    try { doc = YAML.parse(fs.readFileSync(file, 'utf8')) || {}; } catch { doc = {}; }
-  }
-  if (typeof doc !== 'object' || Array.isArray(doc)) {
-    doc = {};
-  }
-  const existingBuilds = (doc.allowBuilds && typeof doc.allowBuilds === 'object' && !Array.isArray(doc.allowBuilds)) ? doc.allowBuilds : {};
-// 汇总新的构建脚本允许表并回写 YAML 文档
-const nextBuilds: Record<string, boolean> = { ...existingBuilds };
-for (const k of keys) {
-  // 过滤非法包名后写入允许构建表
-  if (typeof k === 'string' && k.trim() && !k.includes(':') && !k.includes('\n')) {
-    nextBuilds[k.trim()] = true;
-  }
-}
-doc.allowBuilds = nextBuilds;
-fs.mkdirSync(path.dirname(file), { recursive: true });
-fs.writeFileSync(file, YAML.stringify(doc), 'utf8');
-};
-
-export const addUserConfigOverrides = (home: string, overrides: { id: string; config: Record<string, unknown> }[]): void => {
-  const file = path.join(profileDirOf(home), 'cordis.patch.yml');
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  let items: Record<string, unknown>[] = [];
-  const raw = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
-  if (raw.trim()) {
-    try {
-      const parsed = YAML.parse(raw);
-      if (Array.isArray(parsed)) {
-        items = parsed;
+    const raw = fs.readFileSync(file, 'utf8');
+    if (raw.trim()) {
+      let parsed: unknown;
+      try {
+        parsed = YAML.parse(raw);
+      } catch (e) {
+        throw new HttpError(400, `pnpm-workspace.yaml 解析失败，已拒绝覆盖: ${e instanceof Error ? e.message : String(e)}`);
       }
-    } catch { items = []; }
+      if (parsed !== null && parsed !== undefined) {
+        if (typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new HttpError(400, 'pnpm-workspace.yaml 内容不是映射结构，已拒绝覆盖');
+        }
+        doc = parsed as Record<string, unknown>;
+      }
+    }
   }
-  const targetIds = new Set(overrides.map((o) => o.id));
-  const kept: Record<string, unknown>[] = items.filter((it) => !(it && typeof it.id === 'string' && targetIds.has(it.id)));
-  for (const ov of overrides) {
-    kept.push({ id: ov.id, config: ov.config });
+  const existingBuilds = (doc.allowBuilds && typeof doc.allowBuilds === 'object' && !Array.isArray(doc.allowBuilds))
+    ? (doc.allowBuilds as Record<string, unknown>)
+    : {};
+  const nextBuilds: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(existingBuilds)) {
+    if (RESERVED_OBJECT_KEYS.has(k) || typeof v !== 'boolean') {
+      continue;
+    }
+    nextBuilds[k] = v;
   }
-  fs.writeFileSync(file, YAML.stringify(kept), 'utf8');
+  for (const k of keys) {
+    if (typeof k !== 'string') {
+      continue;
+    }
+    const clean = k.trim();
+    // 过滤非法包名后写入允许构建表，拒绝换行、冒号与控制字符
+    if (clean && !clean.includes(':') && !/[\r\n\u0000-\u001f\u007f]/.test(clean) && !RESERVED_OBJECT_KEYS.has(clean)) {
+      nextBuilds[clean] = true;
+    }
+  }
+  doc.allowBuilds = nextBuilds;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+  fs.writeFileSync(tmp, YAML.stringify(doc), 'utf8');
+  fs.renameSync(tmp, file);
 };
 
 /** 返回指定 DSH 版本受保护的核心 bundle 包名列表，供服务端禁用保护校验使用。
@@ -609,11 +1135,6 @@ export const applyStrategyOnHome = async (params: ApplyStrategyOnHomeOptions): P
     const cur = getBundles(readManifest(home) || {});
     writeBundles(home, cur.filter((b) => !toDisable.includes(b)));
     report.disabled = toDisable;
-    atomicWriteJson(path.join(home, '.disabled-incompatible.json'), {
-      targetDshVersion,
-      at: new Date().toISOString(),
-      packages: toDisable,
-    });
   }
   return report;
 };

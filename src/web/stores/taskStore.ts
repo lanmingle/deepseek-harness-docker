@@ -27,8 +27,6 @@ type TaskUiActions = {
 
 type TaskUiStore = TaskUiFields & TaskUiActions;
 
-/** 自定义 Hook：useTaskStore 提供状态或副作用封装。
- */
 export const useTaskStore = create<TaskUiStore>()((set) => ({
   ...DEFAULT_TASK_UI,
   openTask: (id, installContext = null) => set({ focusedTaskId: id, installContext }),

@@ -1,4 +1,4 @@
-// npm 源查询：获取 DSH 与插件版本元数据、缓存结果并筛选兼容版本
+// npm 源查询：获取 DSH 与插件版本元数据、限容缓存结果并筛选兼容版本
 import fs from 'node:fs';
 
 import semver from 'semver';
@@ -23,7 +23,30 @@ export interface Packument {
   time?: Record<string, string>;
 }
 
+const PACKUMENT_CACHE_TTL_MS = 180000;
+const PACKUMENT_CACHE_MAX_ENTRIES = 200;
 const cache = new Map<string, { at: number; data: Packument }>();
+
+const putPackumentCache = (key: string, data: Packument): void => {
+  const now = Date.now();
+  // 先淘汰已过期条目，再按插入顺序淘汰最旧项，控制 192MB 堆内的缓存上限
+  for (const [k, v] of cache) {
+    if (now - v.at >= PACKUMENT_CACHE_TTL_MS) {
+      cache.delete(k);
+    }
+  }
+  if (cache.has(key)) {
+    cache.delete(key);
+  }
+  cache.set(key, { at: now, data });
+  while (cache.size > PACKUMENT_CACHE_MAX_ENTRIES) {
+    const oldest = cache.keys().next();
+    if (oldest.done) {
+      break;
+    }
+    cache.delete(oldest.value);
+  }
+};
 
 export const registryUrlFor = (pkg: string, registry?: string): string => {
   const base = (registry || effectiveRegistry()).replace(/\/+$/, '');
@@ -37,7 +60,10 @@ export const fetchPackument = async (pkg: string, registry?: string, force = fal
   const reg = (registry || effectiveRegistry()).replace(/\/+$/, '');
   const key = `${reg}|${pkg}`;
   const hit = cache.get(key);
-  if (!force && hit && Date.now() - hit.at < 180000) {
+  if (!force && hit && Date.now() - hit.at < PACKUMENT_CACHE_TTL_MS) {
+    // 命中后重新插入到队尾，使 Map 插入顺序符合 LRU 语义
+    cache.delete(key);
+    cache.set(key, hit);
     return hit.data;
   }
   const res = await fetch(registryUrlFor(pkg, reg), {
@@ -45,16 +71,24 @@ export const fetchPackument = async (pkg: string, registry?: string, force = fal
     signal: AbortSignal.timeout(20000),
   });
   if (res.status === 404) {
+    await res.body?.cancel().catch(() => { });
     throw new HttpError(404, `npm 源上不存在包 ${pkg}`);
   }
   if (!res.ok) {
+    await res.body?.cancel().catch(() => { });
     throw new HttpError(502, `查询 npm 源失败（HTTP ${res.status}）：${reg}`);
   }
-  const data = (await res.json()) as Packument;
+  let data: Packument;
+  try {
+    data = (await res.json()) as Packument;
+  } catch (e) {
+    await res.body?.cancel().catch(() => { });
+    throw e;
+  }
   if (!data || typeof data.versions !== 'object') {
     throw new HttpError(502, `npm 源返回数据格式异常：${pkg}`);
   }
-  cache.set(key, { at: Date.now(), data });
+  putPackumentCache(key, data);
   return data;
 };
 
@@ -64,16 +98,37 @@ const sortVersionsDesc = (versions: string[]): string[] => {
   return [...valid.sort((a, b) => semver.rcompare(a, b)), ...rest];
 };
 
+interface RemoteVersionsDiskCache {
+  savedAt?: number;
+  distTags?: Record<string, string>;
+  versions?: { version: string; publishedAt: string | null; prerelease?: boolean }[];
+}
+
+const readRemoteVersionsDiskCache = (): RemoteVersionsDiskCache | null => {
+  try {
+    const cached = JSON.parse(fs.readFileSync(paths.remoteVersionsCacheFile, 'utf8')) as RemoteVersionsDiskCache;
+    if (cached && cached.distTags && Array.isArray(cached.versions)) {
+      return cached;
+    }
+  } catch { }
+  return null;
+};
+
+const cachedAtIso = (savedAt?: number): string | null => {
+  return savedAt ? new Date(savedAt).toISOString() : null;
+};
+
 export const listDshRemoteVersions = async (force = false) => {
+  const diskCache = readRemoteVersionsDiskCache();
   // 非强制刷新时优先读取持久化缓存，容器重启后仍可直接复用
-  if (!force) {
-    try {
-      const cached = JSON.parse(fs.readFileSync(paths.remoteVersionsCacheFile, 'utf8')) as { savedAt?: number; distTags?: Record<string, string>; versions?: { version: string; publishedAt: string | null; prerelease?: boolean }[] };
-      // 缓存结构有效时直接返回，避免重复请求远端 registry
-      if (cached && cached.distTags && Array.isArray(cached.versions)) {
-        return { distTags: cached.distTags, versions: cached.versions, error: null, fromCache: true, cachedAt: cached.savedAt ? new Date(cached.savedAt).toISOString() : null };
-      }
-    } catch { }
+  if (!force && diskCache) {
+    return {
+      distTags: diskCache.distTags || {},
+      versions: diskCache.versions || [],
+      error: null,
+      fromCache: true,
+      cachedAt: cachedAtIso(diskCache.savedAt),
+    };
   }
   try {
     const pack = await fetchPackument('@deepseek-ai/dsh', undefined, force);
@@ -91,7 +146,18 @@ export const listDshRemoteVersions = async (force = false) => {
     } catch { }
     return { distTags: tags, versions: all, error: null, fromCache: false, cachedAt: new Date(savedAt).toISOString() };
   } catch (e) {
-    return { distTags: null, versions: [], error: (e instanceof Error ? e.message : String(e)) || String(e) };
+    const message = (e instanceof Error ? e.message : String(e)) || String(e);
+    // 远端失败但本地有有效磁盘缓存时保留旧缓存内容返回，避免离线环境丢版本列表
+    if (diskCache) {
+      return {
+        distTags: diskCache.distTags || {},
+        versions: diskCache.versions || [],
+        error: message,
+        fromCache: true,
+        cachedAt: cachedAtIso(diskCache.savedAt),
+      };
+    }
+    return { distTags: null, versions: [], error: message, fromCache: false, cachedAt: null };
   }
 };
 

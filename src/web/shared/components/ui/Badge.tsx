@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { tv } from 'tailwind-variants';
 
 const badgeStyles = tv({
-  base: 'dsh-badge inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap',
+  base: 'inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap',
   variants: {
     tone: {
       green: 'bg-green-100 text-green-800',

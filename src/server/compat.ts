@@ -6,19 +6,16 @@ export const LOOPBACK_REPLACEMENT = 'true';
 
 export const POLYFILL_SCRIPT = '<script>(function(){try{if(typeof crypto!=="undefined"&&crypto&&typeof crypto.randomUUID!=="function"){crypto.randomUUID=function(){var b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;var h="";for(var i=0;i<16;i++){h+=b[i].toString(16).padStart(2,"0")}return h.slice(0,8)+"-"+h.slice(8,12)+"-"+h.slice(12,16)+"-"+h.slice(16,20)+"-"+h.slice(20)}}}catch(e){}})();</script>';
 
-export const DEFAULT_TOKEN_RE_SOURCE = '(?:[?&,]|^)token[=:]\\s*["\']?([A-Za-z0-9._~-]{16,})';
+export const DEFAULT_TOKEN_RE_SOURCE = '(?:[?&,\\s]|^)token[=:]\\s*["\']?([A-Za-z0-9._~-]{16,})';
 
 export const injectIntoHead = (html: string, snippet: string = POLYFILL_SCRIPT): string => {
   if (html.includes('crypto.randomUUID=function')) {
     return html;
   }
-  const lower = html.toLowerCase();
-  const headIdx = lower.indexOf('<head');
-  if (headIdx !== -1) {
-    const closeIdx = html.indexOf('>', headIdx);
-    if (closeIdx !== -1) {
-      return html.slice(0, closeIdx + 1) + snippet + html.slice(closeIdx + 1);
-    }
+  const headMatch = /<head(?:\s[^>]*)?>/i.exec(html);
+  if (headMatch) {
+    const insertAt = headMatch.index + headMatch[0].length;
+    return html.slice(0, insertAt) + snippet + html.slice(insertAt);
   }
   return snippet + html;
 };
@@ -35,9 +32,9 @@ export const replaceLoopback = (js: string): { code: string; replaced: number } 
 export const extractLaunchToken = (text: string, customPattern?: string): string | null => {
   let re: RegExp;
   try {
-    re = new RegExp(customPattern || DEFAULT_TOKEN_RE_SOURCE, 'gi');
+    re = new RegExp(customPattern || DEFAULT_TOKEN_RE_SOURCE, 'gim');
   } catch {
-    re = new RegExp(DEFAULT_TOKEN_RE_SOURCE, 'gi');
+    re = new RegExp(DEFAULT_TOKEN_RE_SOURCE, 'gim');
   }
   let last: RegExpExecArray | null = null;
   let m: RegExpExecArray | null;
@@ -58,14 +55,39 @@ export const maskToken = (t: string): string => {
   if (!t) {
     return '';
   }
-  if (t.length <= 8) {
+  if (t.length <= 12) {
     return '****';
   }
   return t.slice(0, 4) + '****' + t.slice(-4);
 };
 
+const escapeRegExp = (s: string): string => {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+};
+
+const tokenMaskValue = '[A-Za-z0-9._~-]{8,}';
+
 export const maskTokenInLine = (line: string): string => {
-  return line.replace(/(token=)([A-Za-z0-9._~-]{8,})/gi, '$1********');
+  if (!line) {
+    return line;
+  }
+  const configured = (process.env.DSH_TOKEN_QUERY_KEY || 'token').trim() || 'token';
+  const keys = Array.from(new Set([configured, 'token'])).map(escapeRegExp).join('|');
+  const patterns: RegExp[] = [
+    // JSON 或对象字面量形式："token":"xxx" 与 "token": "xxx"
+    new RegExp(`(["'](?:${keys})["']\\s*:\\s*["'])(${tokenMaskValue})(["'])`, 'gi'),
+    // 冒号形式：token: xxx 或 token: "xxx"
+    new RegExp(`((?:^|[^A-Za-z0-9_-])(?:${keys})\\s*:\\s*["']?)(${tokenMaskValue})(["']?)`, 'gi'),
+    // 查询串或赋值形式：token=xxx 或 token="xxx"
+    new RegExp(`((?:^|[^A-Za-z0-9_-])(?:${keys})\\s*=\\s*["']?)(${tokenMaskValue})(["']?)`, 'gi'),
+  ];
+  let out = line;
+  for (const re of patterns) {
+    out = out.replace(re, (_match: string, prefix: string, _value: string, quote: string) => {
+      return `${prefix}********${quote}`;
+    });
+  }
+  return out;
 };
 
 export const satisfiesDsh = (dshVersion: string, range: string | undefined): boolean | null => {

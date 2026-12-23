@@ -30,10 +30,12 @@ describe('files manager', () => {
     expect(readTextFile(path.join(base, 'hello.txt')).content).toBe('更新内容');
 
     const list = listDirectory(base);
+    expect(list.truncated).toBe(false);
     expect(list.entries[0].name).toBe('src');
     expect(list.entries[0].isDir).toBe(true);
     const txt = list.entries.find((e) => e.name === 'hello.txt')!;
     expect(txt.editable).toBe(true);
+    expect(txt.protected).toBe(false);
 
     renameOrMoveEntry(path.join(base, 'hello.txt'), path.join(base, 'renamed.txt'));
     expect(fs.existsSync(path.join(base, 'hello.txt'))).toBe(false);
@@ -45,10 +47,15 @@ describe('files manager', () => {
   });
 
   it('拒绝删除受保护的系统根目录与非法文件夹名', () => {
-    expect(() => deleteFileEntries(['/usr', '/', '/work'])).not.toThrow();
-    const res = deleteFileEntries(['/']);
+    const res = deleteFileEntries(['/usr', '/', '/work']);
     expect(res.succeeded.length).toBe(0);
-    expect(res.failed.length).toBe(1);
+    expect(res.failed.length).toBe(3);
+    for (const target of ['/usr', '/', '/work']) {
+      expect(res.failed.some((f) => f.path === target)).toBe(true);
+    }
+    const single = deleteFileEntries(['/']);
+    expect(single.succeeded.length).toBe(0);
+    expect(single.failed.length).toBe(1);
     expect(() => makeDirectory(process.env.WORK_DIR!, '../evil')).toThrow(/非法/);
   });
 
@@ -64,6 +71,7 @@ describe('files manager', () => {
     const del = deleteFileEntries(['/etc/passwd', '/data/envs', '/data/config.json']);
     expect(del.succeeded.length).toBe(0);
     await expect(saveUploadedFiles('/etc', [{ filename: 'x.txt', data: new Uint8Array([1]) }])).rejects.toThrow(/受保护/);
+    await expect(saveUploadedFiles('/data', [{ filename: 'x.txt', data: new Uint8Array([1]) }])).rejects.toThrow(/受保护/);
     expect(() => renameOrMoveEntry(path.join(process.env.WORK_DIR!, 'a.txt'), '/etc/passwd')).toThrow(/受保护/);
   });
 
@@ -73,5 +81,91 @@ describe('files manager', () => {
     fs.symlinkSync('/proc', link, 'dir');
     expect(() => makeDirectory(link, 'escape')).toThrow(/受保护/);
     expect(() => writeTextFile(path.join(link, 'escape.txt'), 'x')).toThrow(/受保护/);
+  });
+
+  it('允许向工作目录根上传文件但根目录自身仍受保护', async () => {
+    const base = process.env.WORK_DIR!;
+    const written = await saveUploadedFiles(base, [{ filename: 'root-upload.txt', data: new TextEncoder().encode('hello') }]);
+    expect(written).toEqual([path.join(base, 'root-upload.txt')]);
+    expect(fs.readFileSync(path.join(base, 'root-upload.txt'), 'utf8')).toBe('hello');
+    // /work 与当前 WORK_DIR 根自身仍禁止作为删除/写入目标
+    expect(() => writeTextFile('/work', 'x')).toThrow(/受保护/);
+    const delRoot = deleteFileEntries([base]);
+    expect(delRoot.succeeded.length).toBe(0);
+    expect(delRoot.failed.length).toBe(1);
+  });
+
+  it('悬空软链可列表可删除可重命名，指向受保护目录的悬空软链写入被拒', () => {
+    const base = process.env.WORK_DIR!;
+    const danglingNormal = path.join(base, 'dangling-normal');
+    fs.symlinkSync(path.join(base, 'not-exist-target.txt'), danglingNormal);
+    const danglingProtected = path.join(base, 'dangling-protected');
+    fs.symlinkSync('/usr/newfile-should-not-write', danglingProtected);
+    const dirLink = path.join(base, 'usr-link');
+    fs.symlinkSync('/usr', dirLink, 'dir');
+
+    const list = listDirectory(base);
+    const normalEntry = list.entries.find((e) => e.name === 'dangling-normal')!;
+    expect(normalEntry.isSymlink).toBe(true);
+    expect(normalEntry.protected).toBe(false);
+    const protectedEntry = list.entries.find((e) => e.name === 'dangling-protected')!;
+    expect(protectedEntry.protected).toBe(true);
+    const dirEntry = list.entries.find((e) => e.name === 'usr-link')!;
+    expect(dirEntry.protected).toBe(true);
+    expect(dirEntry.isDir).toBe(true);
+
+    // 指向受保护目录内的悬空软链写入与仅新建均被 403 拒绝，且软链本身保持不变
+    expect(() => writeTextFile(danglingProtected, 'x')).toThrow(/受保护/);
+    expect(() => writeTextFile(danglingProtected, 'x', true)).toThrow(/受保护/);
+    expect(fs.lstatSync(danglingProtected).isSymbolicLink()).toBe(true);
+
+    // 普通悬空软链可删除，重命名仅移动链接自身
+    const deleted = deleteFileEntries([danglingNormal]);
+    expect(deleted.succeeded).toEqual([danglingNormal]);
+    expect(fs.existsSync(danglingNormal)).toBe(false);
+
+    fs.symlinkSync(path.join(base, 'another-missing.txt'), danglingNormal);
+    renameOrMoveEntry(danglingNormal, path.join(base, 'renamed-dangling'));
+    expect(fs.lstatSync(path.join(base, 'renamed-dangling')).isSymbolicLink()).toBe(true);
+  });
+
+  it('writeTextFile 支持 expectedMtime 乐观锁与 onlyNew 原子创建，并保留软链自身', () => {
+    const base = process.env.WORK_DIR!;
+    const realFile = path.join(base, 'real.txt');
+    const linkFile = path.join(base, 'link.txt');
+    writeTextFile(realFile, 'v1', true);
+    fs.symlinkSync(realFile, linkFile);
+    const initial = readTextFile(linkFile);
+    expect(initial.content).toBe('v1');
+
+    // mtime 不匹配时 409 且内容不被覆盖
+    expect(() => writeTextFile(linkFile, 'v2', false, '2000-01-01T00:00:00.000Z')).toThrow(/已被修改/);
+    expect(fs.readFileSync(realFile, 'utf8')).toBe('v1');
+
+    // mtime 匹配时原子替换真实目标，软链本身保留
+    const saved = writeTextFile(linkFile, 'v2', false, initial.mtime);
+    expect(saved.path).toBe(linkFile);
+    expect(saved.size).toBe(2);
+    expect(fs.readFileSync(realFile, 'utf8')).toBe('v2');
+    expect(fs.lstatSync(linkFile).isSymbolicLink()).toBe(true);
+    expect(fs.lstatSync(realFile).isFile()).toBe(true);
+
+    // 目标不存在时带 expectedMtime 返回 404
+    expect(() => writeTextFile(path.join(base, 'ghost.txt'), 'x', false, initial.mtime)).toThrow(/不存在/);
+
+    // onlyNew 对已存在文件与悬空软链均返回 409
+    expect(() => writeTextFile(realFile, 'x', true)).toThrow(/已存在/);
+    const danglingNew = path.join(base, 'dangling-new');
+    fs.symlinkSync(path.join(base, 'missing.txt'), danglingNew);
+    expect(() => writeTextFile(danglingNew, 'x', true)).toThrow(/已存在/);
+  });
+
+  it('目录不能移动到自身子路径', () => {
+    const base = process.env.WORK_DIR!;
+    const dir = path.join(base, 'folder');
+    fs.mkdirSync(path.join(dir, 'sub'), { recursive: true });
+    expect(() => renameOrMoveEntry(dir, path.join(dir, 'sub', 'moved'))).toThrow(/自身子路径/);
+    expect(() => renameOrMoveEntry(dir, dir)).toThrow(/自身子路径/);
+    expect(fs.existsSync(dir)).toBe(true);
   });
 });

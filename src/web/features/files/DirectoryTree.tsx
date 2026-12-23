@@ -1,5 +1,5 @@
-// 左侧目录树组件：懒加载子目录、支持展开折叠与当前路径自动同步展开
-import { useCallback, useEffect, useState } from 'react';
+// 左侧目录树组件：懒加载子目录、展开折叠缓存、并发请求合并与失败重试
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { request } from '@/shared/api/client';
 import type { FileEntry, FileListPayload } from '@/shared/types';
@@ -22,32 +22,26 @@ interface TreeNodeProps {
   name: string;
   /** 当前缩进层级深度 */
   depth: number;
-  /** 展开状态映射表 */
   expandedMap: Record<string, boolean>;
-  /** 目录子项缓存映射表 */
   dirsMap: Record<string, FileEntry[]>;
-  /** 正在加载中的目录列表 */
   loadingList: string[];
-  /** 当前选中目录路径 */
+  errorsMap: Record<string, string>;
   selectedPath: string;
-  /** 切换展开或收起回调。
-   * @param dirPath 被切换展开状态的目录路径
-   */
   onToggle: (dirPath: string) => void;
-  /** 选中目录回调。
-   * @param dirPath 被点击选中的目录绝对路径
-   */
   onSelectDir: (dirPath: string) => void;
+  onRetry: (dirPath: string) => void;
 }
 
-// 模块顶层内部子组件：保持稳定组件类型，避免重渲染时子树被卸载
-function TreeNode(props: TreeNodeProps) {
-  const { nodePath, name, depth, expandedMap, dirsMap, loadingList, selectedPath, onToggle, onSelectDir } = props;
+// 模块顶层内部子组件：保持稳定组件类型，避免每次渲染生成新组件类型导致子树卸载
+const TreeNode = (props: TreeNodeProps) => {
+  const { nodePath, name, depth, expandedMap, dirsMap, loadingList, errorsMap, selectedPath, onToggle, onSelectDir, onRetry } = props;
   const isExpanded = Boolean(expandedMap[nodePath]);
   const children = dirsMap[nodePath] || [];
   const isLoading = loadingList.includes(nodePath);
+  const error = errorsMap[nodePath] || '';
   const isSelected = selectedPath === nodePath;
   const indentLeft = `${depth * 14 + 6}px`;
+  const childIndent = `${(depth + 1) * 14 + 12}px`;
 
   return (
     <div>
@@ -62,11 +56,17 @@ function TreeNode(props: TreeNodeProps) {
       </div>
       {isExpanded && (
         <div>
-          {isLoading && <div className="text-[11px] text-slate-400 py-1" style={{ paddingLeft: `${(depth + 1) * 14 + 12}px` }}>加载中…</div>}
-          {!isLoading && children.length === 0 && dirsMap[nodePath] && (
-            <div className="text-[11px] text-slate-300 py-0.5" style={{ paddingLeft: `${(depth + 1) * 14 + 12}px` }}>暂无子目录</div>
+          {isLoading && <div className="text-[11px] text-slate-400 py-1" style={{ paddingLeft: childIndent }}>加载中…</div>}
+          {!isLoading && error && (
+            <div className="flex items-center gap-1.5 py-1 text-[11px] text-red-600" style={{ paddingLeft: childIndent }}>
+              <span className="truncate" title={error}>加载失败：{error}</span>
+              <button type="button" className="text-blue-600 hover:underline shrink-0 cursor-pointer" onClick={() => onRetry(nodePath)}>重试</button>
+            </div>
           )}
-          {children.map((child) => (
+          {!isLoading && !error && children.length === 0 && dirsMap[nodePath] && (
+            <div className="text-[11px] text-slate-300 py-0.5" style={{ paddingLeft: childIndent }}>暂无子目录</div>
+          )}
+          {!error && children.map((child) => (
             <TreeNode
               key={child.path}
               nodePath={child.path}
@@ -75,16 +75,18 @@ function TreeNode(props: TreeNodeProps) {
               expandedMap={expandedMap}
               dirsMap={dirsMap}
               loadingList={loadingList}
+              errorsMap={errorsMap}
               selectedPath={selectedPath}
               onToggle={onToggle}
               onSelectDir={onSelectDir}
+              onRetry={onRetry}
             />
           ))}
         </div>
       )}
     </div>
   );
-}
+};
 
 /** 渲染目录树 DirectoryTree 组件。
  * @param props 组件 Props 属性对象
@@ -94,58 +96,134 @@ export function DirectoryTree(props: DirectoryTreeProps) {
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({ '/': true });
   const [dirsMap, setDirsMap] = useState<Record<string, FileEntry[]>>({});
   const [loadingList, setLoadingList] = useState<string[]>([]);
+  const [errorsMap, setErrorsMap] = useState<Record<string, string>>({});
+  // 子目录缓存、在途 Promise 与请求代次保存在 ref 中，使 loadDirs 引用稳定并可合并并发请求
+  const cacheRef = useRef<Record<string, FileEntry[]>>({});
+  const inflightRef = useRef<Record<string, Promise<void>>>({});
+  const seqRef = useRef<Record<string, number>>({});
 
   const loadDirs = useCallback(async (dirPath: string, force = false): Promise<void> => {
-    if (!force && dirsMap[dirPath]) {
+    if (!force && cacheRef.current[dirPath]) {
       return;
     }
-    setLoadingList((prev) => (prev.includes(dirPath) ? prev : [...prev, dirPath]));
-    try {
-      const r = await request<FileListPayload>(`/files/list?path=${encodeURIComponent(dirPath)}`);
-      const subDirs = (r.entries || []).filter((e) => e.isDir).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
-      setDirsMap((prev) => ({ ...prev, [dirPath]: subDirs }));
-    } catch {
-      setDirsMap((prev) => ({ ...prev, [dirPath]: prev[dirPath] || [] }));
-    } finally {
-      setLoadingList((prev) => prev.filter((p) => p !== dirPath));
+    const inflight = inflightRef.current[dirPath];
+    if (!force && inflight) {
+      return inflight;
     }
-  }, [dirsMap]);
+    const seq = (seqRef.current[dirPath] || 0) + 1;
+    seqRef.current[dirPath] = seq;
+    setLoadingList((prev) => (prev.includes(dirPath) ? prev : [...prev, dirPath]));
+    setErrorsMap((prev) => {
+      if (!(dirPath in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[dirPath];
+      return next;
+    });
+    const task = (async (): Promise<void> => {
+      try {
+        const r = await request<FileListPayload>(`/files/list?path=${encodeURIComponent(dirPath)}`);
+        if (seqRef.current[dirPath] !== seq) {
+          return;
+        }
+        const subDirs = (r.entries || []).filter((e) => e.isDir).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+        cacheRef.current[dirPath] = subDirs;
+        setDirsMap((prev) => ({ ...prev, [dirPath]: subDirs }));
+      } catch (e: unknown) {
+        if (seqRef.current[dirPath] !== seq) {
+          return;
+        }
+        const message = e instanceof Error ? e.message : String(e);
+        // 加载失败不缓存空数组，改为记录错误信息供节点内展示并重试
+        delete cacheRef.current[dirPath];
+        setDirsMap((prev) => {
+          if (!(dirPath in prev)) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[dirPath];
+          return next;
+        });
+        setErrorsMap((prev) => ({ ...prev, [dirPath]: message }));
+      } finally {
+        if (seqRef.current[dirPath] === seq) {
+          delete inflightRef.current[dirPath];
+          setLoadingList((prev) => (prev.includes(dirPath) ? prev.filter((p) => p !== dirPath) : prev));
+        }
+      }
+    })();
+    inflightRef.current[dirPath] = task;
+    return task;
+  }, []);
 
-  useEffect(() => {
-    // 初次挂载或外部刷新时重置缓存并展开根目录与当前路径祖先链
+  const reloadAll = useCallback((paths: string[]): void => {
+    // 递增全部在途请求代次使其结果被忽略，再清空缓存重拉根目录、当前祖先与已展开目录
+    const nextSeq: Record<string, number> = {};
+    for (const key of Object.keys(seqRef.current)) {
+      nextSeq[key] = seqRef.current[key] + 1;
+    }
+    seqRef.current = nextSeq;
+    inflightRef.current = {};
+    cacheRef.current = {};
     setDirsMap({});
-    const ancestors = buildAncestors(currentPath || '/');
-    const nextExpanded: Record<string, boolean> = { '/': true };
-    ancestors.forEach((p) => { nextExpanded[p] = true; });
-    setExpandedMap(nextExpanded);
-    ancestors.forEach((p) => { void loadDirs(p, true); });
-    // 仅在 refreshKey 变化时整体刷新，路径切换走下方增量展开逻辑
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refreshKey]);
+    setLoadingList([]);
+    setErrorsMap({});
+    Array.from(new Set(['/', ...paths])).forEach((p) => {
+      void loadDirs(p, true);
+    });
+  }, [loadDirs]);
 
   useEffect(() => {
-    // 当前浏览目录变化时自动展开其祖先链并确保加载
     const ancestors = buildAncestors(currentPath || '/');
+    const expandedPaths = Object.keys(expandedMap).filter((k) => expandedMap[k]);
     setExpandedMap((prev) => {
       const next = { ...prev };
       ancestors.forEach((p) => { next[p] = true; });
       return next;
     });
+    reloadAll([...ancestors, ...expandedPaths]);
+    // 仅 refreshKey 变化时整树重置重载；currentPath 变化由下方增量展开逻辑处理
+  }, [refreshKey, reloadAll]);
+
+  useEffect(() => {
+    // 当前浏览目录变化时自动展开其祖先链并确保加载（在途请求与缓存会合并重复调用）
+    const ancestors = buildAncestors(currentPath || '/');
+    setExpandedMap((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      ancestors.forEach((p) => {
+        if (!next[p]) {
+          next[p] = true;
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
     ancestors.forEach((p) => { void loadDirs(p, false); });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentPath]);
+  }, [currentPath, loadDirs]);
 
   const handleToggle = (dirPath: string): void => {
-    setExpandedMap((prev) => {
-      const nextVal = !prev[dirPath];
-      if (nextVal) {
-        void loadDirs(dirPath, false);
-      }
-      return { ...prev, [dirPath]: nextVal };
-    });
+    const nextVal = !expandedMap[dirPath];
+    setExpandedMap((prev) => ({ ...prev, [dirPath]: nextVal }));
+    if (nextVal) {
+      void loadDirs(dirPath, false);
+    }
+  };
+
+  const handleRetry = (dirPath: string): void => {
+    void loadDirs(dirPath, true);
+  };
+
+  const handleRefresh = (): void => {
+    const ancestors = buildAncestors(currentPath || '/');
+    const expandedPaths = Object.keys(expandedMap).filter((k) => expandedMap[k]);
+    reloadAll([...ancestors, ...expandedPaths]);
   };
 
   const rootChildren = dirsMap['/'] || [];
+  const rootLoading = loadingList.includes('/');
+  const rootError = errorsMap['/'] || '';
 
   return (
     <div className="text-xs">
@@ -153,13 +231,18 @@ export function DirectoryTree(props: DirectoryTreeProps) {
         <button type="button" className={`flex-1 text-left px-2 py-1.5 rounded-md font-medium cursor-pointer ${currentPath === '/' ? 'bg-blue-50 text-blue-700' : 'text-slate-700 hover:bg-slate-100'}`} onClick={() => onSelect('/')}>
           根目录
         </button>
-        <button type="button" title="刷新目录树" className="px-2 py-1 text-slate-500 hover:text-blue-600 cursor-pointer" onClick={() => { void loadDirs(currentPath || '/', true); void loadDirs('/', true); }}>
+        <button type="button" title="刷新目录树" aria-label="刷新目录树" className="px-2 py-1 text-slate-500 hover:text-blue-600 cursor-pointer" onClick={handleRefresh}>
           ⟳
         </button>
       </div>
       <div className="max-h-[560px] overflow-auto pr-1">
-        {loadingList.includes('/') && rootChildren.length === 0 ? (
+        {rootLoading && rootChildren.length === 0 ? (
           <div className="text-xs text-slate-400 py-3 text-center">正在加载根目录…</div>
+        ) : rootError && rootChildren.length === 0 ? (
+          <div className="text-xs text-red-600 py-3 text-center space-y-1">
+            <div className="break-all">根目录加载失败：{rootError}</div>
+            <button type="button" className="text-blue-600 hover:underline cursor-pointer" onClick={() => handleRetry('/')}>重试</button>
+          </div>
         ) : (
           rootChildren.map((child) => (
             <TreeNode
@@ -170,9 +253,11 @@ export function DirectoryTree(props: DirectoryTreeProps) {
               expandedMap={expandedMap}
               dirsMap={dirsMap}
               loadingList={loadingList}
+              errorsMap={errorsMap}
               selectedPath={currentPath}
               onToggle={handleToggle}
               onSelectDir={onSelect}
+              onRetry={handleRetry}
             />
           ))
         )}

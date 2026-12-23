@@ -1,6 +1,7 @@
 // 提供 Maven、npm、SSH、Git、pip、Docker 等本地工具默认配置的 CRUD、备份恢复与 SSH 密钥管理
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import { getConfig, updateConfig, type CustomConfigMeta } from './config';
@@ -15,6 +16,8 @@ const externalProfilesFile = (): string => path.join(paths.dataDir, 'tool-profil
 
 // 每个配置档案最多保留的历史备份份数（超出后删最旧）
 const MAX_BACKUPS_PER_KEY = 10;
+// 单个配置档案读取与写入的统一大小上限
+const MAX_PROFILE_BYTES = 5 * 1024 * 1024;
 // 返回当前运行用户主目录，默认容器内为 /root
 const userHome = (): string => process.env.HOME || '/root';
 /** 展开路径开头的 ~ 为主目录。
@@ -123,11 +126,22 @@ const readExternalProfileSeeds = (): BuiltinProfileSeed[] => {
       if (!key || !/^[a-zA-Z0-9_-]+$/.test(key)) {
         continue;
       }
-      const seedPaths = Array.isArray(obj.paths)
+      const rawPaths = Array.isArray(obj.paths)
         ? obj.paths.map((x) => String(x || '').trim()).filter(Boolean)
         : (typeof obj.path === 'string' && obj.path.trim() ? [obj.path.trim()] : []);
-      // 无有效路径的定义跳过
-      if (!seedPaths.length) {
+      // 候选路径展开 ~ 后必须全部为绝对路径，非法定义直接跳过
+      const seedPaths: string[] = [];
+      let pathsValid = rawPaths.length > 0;
+      for (const rawPath of rawPaths) {
+        const expanded = expandHome(rawPath);
+        if (!expanded.startsWith('/')) {
+          pathsValid = false;
+          break;
+        }
+        seedPaths.push(path.resolve(expanded));
+      }
+      if (!pathsValid || !seedPaths.length) {
+        console.warn(`[manager] 跳过无效的外部工具配置定义 ${key}: 路径必须为绝对路径`);
         continue;
       }
       out.push({
@@ -158,9 +172,9 @@ const buildBuiltinProfiles = (): ToolProfileDef[] => {
   const seeds: BuiltinProfileSeed[] = [
     { key: 'maven-settings', group: 'Maven', name: 'Maven settings.xml', paths: ['~/.m2/settings.xml'], syntax: 'xml', hint: '配置 Maven 镜像仓库（如阿里云镜像）、代理与私服认证，保存前自动备份。' },
     { key: 'npm-user', group: 'npm', name: 'npm 用户配置 ~/.npmrc', paths: ['~/.npmrc'], syntax: 'ini', hint: '全局 npm/pnpm 默认配置（registry、代理、allow-scripts 等），键值对一行一项。' },
-    { key: 'npm-work', group: 'npm', name: 'npm 项目配置 /work/.npmrc', paths: ['/work/.npmrc'], syntax: 'ini', hint: '工作区项目级 .npmrc，优先于用户级配置。' },
+    { key: 'npm-work', group: 'npm', name: 'npm 项目配置 .npmrc', paths: [path.join(paths.workDir, '.npmrc')], syntax: 'ini', hint: '工作区项目级 .npmrc，优先于用户级配置。' },
     { key: 'ssh-config', group: 'SSH', name: 'SSH 客户端 config', paths: ['~/.ssh/config'], syntax: 'ssh', hint: '定义 SSH 主机别名 Host / HostName / User / Port / IdentityFile。' },
-    { key: 'ssh-authorized', group: 'SSH', name: 'SSH 授权公钥 authorized_keys', paths: ['~/.ssh/authorized_keys'], syntax: 'lines', hint: '允许登录容器的公钥列表，每行一把公钥。' },
+    { key: 'ssh-authorized', group: 'SSH', name: 'SSH 授权公钥 authorized_keys', paths: ['~/.ssh/authorized_keys'], syntax: 'lines', hint: 'authorized_keys 公钥列表（仅当自建 sshd 时用于登录鉴权；镜像默认只装 SSH 客户端，未运行 sshd）。' },
     { key: 'git-global', group: 'Git', name: 'Git 全局配置', paths: ['~/.gitconfig', '~/.config/git/config'], syntax: 'ini', hint: 'Git 全局 user.name、user.email、alias、core 等配置（保存时自动做语法校验）；同时兼容 ~/.config/git/config。' },
     { key: 'pip-conf', group: 'Python', name: 'pip 配置 pip.conf', paths: pipPaths, syntax: 'ini', hint: 'pip 用户级配置（[global] 下 index-url 等；自动识别 ~/.config/pip/pip.conf、~/.pip/pip.conf 及 PIP_CONFIG_FILE）。' },
     { key: 'docker-config', group: 'Docker', name: 'Docker 客户端 config.json', paths: ['~/.docker/config.json'], syntax: 'json', hint: 'Docker 客户端镜像仓库认证与代理配置（JSON 格式保存前自动校验）。' },
@@ -203,11 +217,41 @@ export const resolveProfileKey = (key: string): { def: ToolProfileDef; isCustom:
   throw new HttpError(404, `未知配置档案: ${key}`);
 };
 
+// 按文件路径与修改时间缓存公钥指纹，避免每次读取档案重复 spawn ssh-keygen
+const fingerprintCache = new Map<string, { mtimeMs: number; size: number; fingerprint: string }>();
+const readPubKeyFingerprint = (pubPath: string, st: fs.Stats): string => {
+  const cached = fingerprintCache.get(pubPath);
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+    return cached.fingerprint;
+  }
+  const fp = spawnSync('ssh-keygen', ['-lf', pubPath], { encoding: 'utf8', timeout: 5000 });
+  const fingerprint = fp.status === 0 ? (fp.stdout || '').trim() : '';
+  fingerprintCache.set(pubPath, { mtimeMs: st.mtimeMs, size: st.size, fingerprint });
+  return fingerprint;
+};
+
 export const readToolProfile = (key: string): Record<string, unknown> => {
   const { def } = resolveProfileKey(key);
-  const exists = fs.existsSync(def.path);
-  const content = exists ? fs.readFileSync(def.path, 'utf8') : '';
-  const st = exists ? fs.statSync(def.path) : null;
+  let exists = false;
+  let st: fs.Stats | null = null;
+  try {
+    st = fs.statSync(def.path);
+    exists = true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw e;
+    }
+  }
+  let content = '';
+  if (exists && st) {
+    if (!st.isFile()) {
+      throw new HttpError(400, '配置路径不是普通文件，无法读取');
+    }
+    if (st.size > MAX_PROFILE_BYTES) {
+      throw new HttpError(400, '配置文件超过 5MB 限制，无法读取');
+    }
+    content = fs.readFileSync(def.path, 'utf8');
+  }
   const extra: Record<string, unknown> = {};
 
   // SSH 目录类档案额外附带密钥文件列表、公钥指纹和 authorized_keys 行列表
@@ -217,10 +261,20 @@ export const readToolProfile = (key: string): Record<string, unknown> => {
     if (fs.existsSync(sshDir)) {
       for (const f of fs.readdirSync(sshDir).filter((n) => n.endsWith('.pub'))) {
         const pubPath = path.join(sshDir, f);
-        const text = fs.readFileSync(pubPath, 'utf8').trim();
-        const fp = spawnSync('ssh-keygen', ['-lf', pubPath], { encoding: 'utf8', timeout: 5000 });
+        let text = '';
+        let pubStat: fs.Stats | null = null;
+        try {
+          pubStat = fs.statSync(pubPath);
+          text = fs.readFileSync(pubPath, 'utf8').trim();
+        } catch {
+          continue;
+        }
+        if (!pubStat || !pubStat.isFile()) {
+          continue;
+        }
+        const fp = readPubKeyFingerprint(pubPath, pubStat);
         const privPath = pubPath.slice(0, -4);
-        pubKeys.push({ file: f, publicKey: text, fingerprint: (fp.stdout || '').trim(), privateExists: fs.existsSync(privPath) });
+        pubKeys.push({ file: f, publicKey: text, fingerprint: fp, privateExists: fs.existsSync(privPath) });
       }
     }
     extra.sshPublicKeys = pubKeys;
@@ -262,17 +316,23 @@ const backupBeforeWrite = (key: string, filePath: string): string => {
 };
 
 const preValidateContent = (def: ToolProfileDef, content: string): void => {
-  if (content.length > 5 * 1024 * 1024) {
+  if (Buffer.byteLength(content, 'utf8') > MAX_PROFILE_BYTES) {
     throw new HttpError(400, '配置内容超过 5MB 限制');
   }
   // Git 配置先用 git config 对临时文件做真实语法校验，非法格式拒绝写入
   if (def.key === 'git-global' && content.trim()) {
-    const tmp = path.join('/tmp', `gitconfig-check-${Date.now()}-${Math.random().toString(36).slice(2, 5)}.ini`);
-    fs.writeFileSync(tmp, content, 'utf8');
-    const r = spawnSync('git', ['config', '--file', tmp, '--list'], { encoding: 'utf8', timeout: 5000 });
-    fs.rmSync(tmp, { force: true });
-    if (r.status !== 0) {
-      throw new HttpError(400, `Git 配置语法错误: ${(r.stderr || '').trim().slice(0, 200)}`);
+    const tmp = path.join(os.tmpdir(), `gitconfig-check-${Date.now()}-${Math.random().toString(36).slice(2, 5)}.ini`);
+    try {
+      fs.writeFileSync(tmp, content, 'utf8');
+      const r = spawnSync('git', ['config', '--file', tmp, '--list'], { encoding: 'utf8', timeout: 5000 });
+      if (r.error) {
+        throw new HttpError(500, `无法执行 git 校验配置语法: ${r.error.message}`);
+      }
+      if (r.status !== 0) {
+        throw new HttpError(400, `Git 配置语法错误: ${(r.stderr || '').trim().slice(0, 200)}`);
+      }
+    } finally {
+      fs.rmSync(tmp, { force: true });
     }
   }
   // JSON 类型配置保存前做 JSON.parse 校验
@@ -301,9 +361,12 @@ export const saveToolProfile = (key: string, content: string): Record<string, un
     // SSH 目录与私钥严格设置权限位，避免 ssh 客户端拒绝使用
     if (def.path.includes('/.ssh/')) {
       // 配置目录仅允许属主访问
-      try { fs.chmodSync(path.dirname(def.path), 0o700); } catch { }
+      try { fs.chmodSync(path.dirname(writePath), 0o700); } catch { }
       // 配置与密钥文件统一收紧为仅属主可读写
-      try { fs.chmodSync(def.path, 0o600); } catch { }
+      try { fs.chmodSync(writePath, 0o600); } catch { }
+      if (writePath !== def.path) {
+        try { fs.chmodSync(def.path, 0o600); } catch { }
+      }
     }
   return { path: def.path, backup, size: Buffer.byteLength(content, 'utf8') };
 };
@@ -324,7 +387,7 @@ export const listProfileBackups = (key: string): { fileName: string; size: numbe
 };
 
 export const restoreProfileBackup = (key: string, fileName: string): { ok: boolean } => {
-  const { def } = resolveProfileKey(key);
+  resolveProfileKey(key);
   if (path.basename(fileName) !== fileName || !fileName.endsWith('.bak')) {
     throw new HttpError(400, '非法备份文件名');
   }
@@ -351,12 +414,15 @@ export const generateSshKeyPair = (comment?: string): Record<string, unknown> =>
   const baseName = 'id_ed25519';
   let targetPriv = path.join(sshDir, baseName);
   if (fs.existsSync(targetPriv) || fs.existsSync(`${targetPriv}.pub`)) {
-    const suffix = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14);
+    const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     targetPriv = path.join(sshDir, `${baseName}-${suffix}`);
   }
   const pubFile = `${targetPriv}.pub`;
   const safeComment = String(comment || `dsh-admin-${Date.now()}`).replace(/[\r\n]/g, ' ').slice(0, 100);
   const r = spawnSync('ssh-keygen', ['-t', 'ed25519', '-f', targetPriv, '-N', '', '-C', safeComment], { encoding: 'utf8', timeout: 15000 });
+  if (r.error) {
+    throw new HttpError(500, `ssh-keygen 执行失败: ${r.error.message}`);
+  }
   if (r.status !== 0) {
     throw new HttpError(500, `ssh-keygen 执行失败: ${r.stderr || r.stdout}`);
   }
@@ -366,16 +432,72 @@ export const generateSshKeyPair = (comment?: string): Record<string, unknown> =>
   return { file: path.basename(pubFile), privateFile: path.basename(targetPriv), publicKey, fingerprint: (fp.stdout || '').trim() };
 };
 
+// 校验公钥行结构：算法白名单、标准 base64 与 SSH 线协议字段完整性
+const isValidPublicKeyLine = (line: string): boolean => {
+  if (!line || line.length > 16384) {
+    return false;
+  }
+  const m = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521))\s+([A-Za-z0-9+/]+={0,2})(?:\s+[^\r\n]*)?$/.exec(line);
+  if (!m) {
+    return false;
+  }
+  const algo = m[1];
+  const b64 = m[2];
+  if (b64.length % 4 !== 0) {
+    return false;
+  }
+  const blob = Buffer.from(b64, 'base64');
+  if (!blob.length || blob.toString('base64') !== b64) {
+    return false;
+  }
+  let offset = 0;
+  const readField = (): Buffer | null => {
+    if (offset + 4 > blob.length) {
+      return null;
+    }
+    const len = blob.readUInt32BE(offset);
+    offset += 4;
+    if (len <= 0 || offset + len > blob.length) {
+      return null;
+    }
+    const buf = blob.subarray(offset, offset + len);
+    offset += len;
+    return buf;
+  };
+  const algoField = readField();
+  if (!algoField || algoField.toString('utf8') !== algo) {
+    return false;
+  }
+  const fields: Buffer[] = [];
+  while (offset < blob.length) {
+    const field = readField();
+    if (!field) {
+      return false;
+    }
+    fields.push(field);
+  }
+  if (!fields.length || !fields.some((f) => f.some((b) => b !== 0))) {
+    return false;
+  }
+  if (algo === 'ssh-ed25519') {
+    return fields.length === 1 && fields[0].length === 32;
+  }
+  if (algo === 'ssh-rsa') {
+    return fields.length === 2 && fields[0].length >= 1 && fields[0].length <= 8 && fields[1].length >= 128;
+  }
+  const curve = algo.replace('ecdsa-sha2-', '');
+  return fields.length === 2 && fields[0].toString('utf8') === curve && fields[1].length >= 64;
+};
+
 export const addAuthorizedPublicKey = (publicKey: string): void => {
   const line = String(publicKey || '').trim().split('\n')[0].trim();
-  // 公钥前缀必须属于合法算法标识且含非空密钥体
-  if (!/^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp\d+)\s+[A-Za-z0-9+/=]+/.test(line)) {
-    throw new HttpError(400, '公钥格式不正确，应以 ssh-ed25519 / ssh-rsa / ecdsa-sha2-... 开头');
+  if (!isValidPublicKeyLine(line)) {
+    throw new HttpError(400, '公钥格式不正确：需为合法的 ssh-ed25519 / ssh-rsa / ecdsa-sha2-nistp256|384|521 公钥');
   }
   const akFile = path.join(userHome(), '.ssh', 'authorized_keys');
   // 读取现有授权公钥内容，文件不存在时按空处理
   const cur = fs.existsSync(akFile) ? fs.readFileSync(akFile, 'utf8') : '';
-  const lines = cur.split('\n').filter((l) => l.trim());
+  const lines = cur.split('\n').map((l) => l.trim()).filter(Boolean);
   if (!lines.includes(line)) {
     lines.push(line);
   }
@@ -458,15 +580,10 @@ export const updateCustomProfile = (id: string, patch: Partial<Pick<CustomConfig
   });
 };
 
-export const deleteCustomProfile = (id: string, deleteFile: boolean): void => {
+export const deleteCustomProfile = (id: string): void => {
   const meta = getConfig().customConfigs.find((x) => x.id === id);
   if (!meta) {
     return;
   }
   updateConfig((c) => { c.customConfigs = c.customConfigs.filter((x) => x.id !== id); });
-  if (deleteFile && fs.existsSync(meta.path) && !PROTECTED_CUSTOM_ROOTS.has(meta.path) && meta.path !== path.join(userHome(), '.ssh', 'authorized_keys')) {
-    try { fs.rmSync(meta.path, { force: true }); } catch { }
-  }
 };
-
-const PROTECTED_CUSTOM_ROOTS = new Set(['/etc/passwd', '/etc/shadow', '/root/.ssh/authorized_keys']);

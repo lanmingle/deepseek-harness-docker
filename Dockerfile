@@ -11,7 +11,9 @@ ARG EXTRA_APK_PACKAGES=""
 FROM node:26.15-alpine3.25 AS web-builder
 ARG NPM_REGISTRY
 ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY}
-RUN printf 'allow-scripts=node-pty\n' > /etc/npmrc && apk add --no-cache python3 make g++
+# 让自定义镜像源的 tarball 主机替换为 NPM_REGISTRY 主机，确保从指定源拉取
+ENV npm_config_replace_registry_host=always
+RUN apk add --no-cache python3 make g++
 WORKDIR /build
 
 COPY package.json package-lock.json ./
@@ -20,7 +22,9 @@ RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY tsconfig.json tsconfig.server.json tsconfig.web.json rsbuild.config.ts rstest.config.ts ./
 COPY src ./src
 COPY tests ./tests
-RUN npm rebuild node-pty && node -e "const pty=require('node-pty');const p=pty.spawn('/bin/sh',['-c','echo PTY_BUILD_OK'],{name:'xterm',cols:80,rows:24,cwd:'/tmp'});let s='';p.onData(d=>{s+=d;});p.onExit(e=>{setTimeout(()=>{console.log('pty exitCode='+e.exitCode+' output='+JSON.stringify(s));process.exit(e.exitCode===0&&s.includes('PTY_BUILD_OK')?0:1);},300);});setTimeout(()=>{console.error('pty self-check timeout');process.exit(1);},10000).unref();" \
+COPY docs ./docs
+COPY scripts/check-syntax.mjs ./scripts/check-syntax.mjs
+RUN node -e "const pty=require('node-pty');const p=pty.spawn('/bin/sh',['-c','echo PTY_BUILD_OK'],{name:'xterm',cols:80,rows:24,cwd:'/tmp'});let s='';p.onData(d=>{s+=d;});p.onExit(e=>{setTimeout(()=>{console.log('pty exitCode='+e.exitCode+' output='+JSON.stringify(s));process.exit(e.exitCode===0&&s.includes('PTY_BUILD_OK')?0:1);},300);});setTimeout(()=>{console.error('pty self-check timeout');process.exit(1);},10000);" \
     && rm -rf node_modules/node-pty/build/Release/obj.target node_modules/node-pty/build/obj.target
 RUN npm run typecheck && npm run test && npm run build && ls -la dist dist/server dist/public
 
@@ -38,7 +42,6 @@ ARG DSH_PLUGINS_REFRESH=1
 ARG APK_MIRROR
 
 RUN printf '%s\n%s\n' "${APK_MIRROR%/}/v3.25/main" "${APK_MIRROR%/}/v3.25/community" > /etc/apk/repositories \
-    && printf 'allow-scripts=node-pty,@deepseek-ai/dsh-subprocess-local,koffi,protobufjs\n' > /etc/npmrc \
     && apk add --no-cache python3 make g++
 
 ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY}
@@ -54,16 +57,32 @@ COPY scripts/build-seed.mjs scripts/fix-musl-binaries.sh /build/
 ENV PNPM_STORE_DIR=/app/pnpm-store
 
 # 种子用 cp -al 硬链接拷贝到输出树，再把 store mv 进同一输出树，最终单条 COPY 保留硬链接避免双份占空间
-RUN sh /build/fix-musl-binaries.sh /usr/local/opt/dsh \
+# 对全新安装的 DSH 强制要求 koffi musl 对齐命中（>0），种子内如有 koffi 同样原子对齐
+RUN KOFFI_REQUIRE_MATCH=1 sh /build/fix-musl-binaries.sh /usr/local/opt/dsh \
     && NPM_REGISTRY="${NPM_REGISTRY}" DSH_PLUGINS="${DSH_PLUGINS}" DSH_PLUGINS_REFRESH="${DSH_PLUGINS_REFRESH}" DSH_PRESET_PREFIX=/usr/local/opt/dsh/.preset-tmp OUT_DIR=/out/seed-stage DSH_INSTALL_DIR=/out/app-tree/preset-dsh PNPM_STORE_DIR=/app/pnpm-store node /build/build-seed.mjs \
     && mkdir -p /out/app-tree \
-    && (cp -al /out/seed-stage/seed /out/app-tree/seed || cp -a /out/seed-stage/seed /out/app-tree/seed) \
+    && mkdir -p /app/pnpm-store \
+    && cp -al /out/seed-stage/seed /out/app-tree/seed \
     && cp /out/seed-stage/version /out/app-tree/version \
     && mv /app/pnpm-store /out/app-tree/pnpm-store \
     && rm -rf /out/seed-stage \
     && sh /build/fix-musl-binaries.sh /out/app-tree/seed \
     && find /out/app-tree/seed -name '*.log' -type f -delete \
-    && (rm -rf /out/app-tree/seed/logs/* /out/app-tree/seed/cache/* 2>/dev/null || true)
+    && rm -rf /out/app-tree/seed/logs /out/app-tree/seed/cache
+
+# ------------------------------------------------------------------
+# 阶段 2.5：按根锁文件安装生产依赖并裁剪到后端运行时闭包，版本与 package-lock 完全一致
+# ------------------------------------------------------------------
+FROM node:26.15-alpine3.25 AS prod-deps
+ARG NPM_REGISTRY
+ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY}
+ENV npm_config_replace_registry_host=always
+WORKDIR /build
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+COPY scripts/prepare-runtime-deps.mjs ./scripts/prepare-runtime-deps.mjs
+RUN node scripts/prepare-runtime-deps.mjs \
+    && node --input-type=module -e "for (const m of ['hono', '@hono/node-server', 'http-proxy', 'ws', 'semver', 'yaml']) { await import(m); } console.log('RUNTIME_DEPS_OK')"
 
 # ------------------------------------------------------------------
 # 阶段 3：精简最终运行镜像（保留六大语言核心工具链 + Helm + 浏览器 + 中文）
@@ -85,14 +104,13 @@ ENV LANG=C.UTF-8 LC_ALL=C.UTF-8 \
     JAVA_HOME=/usr/lib/jvm/default-jvm GOPATH=/go \
     CHROME_BIN=/usr/local/bin/chromium CHROMIUM_PATH=/usr/local/bin/chromium CHROMIUM_BIN=/usr/local/bin/chromium \
     EGO_LINUX_CHROME=/usr/local/bin/chromium PUPPETEER_EXECUTABLE_PATH=/usr/local/bin/chromium \
-    PUPPETEER_SKIP_DOWNLOAD=true PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
+    PUPPETEER_SKIP_BROWSER_DOWNLOAD=true PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
     NODE_ENV=production PORT=3080 DSH_PORT=3079
 
 ENV PATH="/usr/local/bin:/go/bin:${JAVA_HOME}/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 # 剔除体积大的非核心包与大文件（gradle、clang、gdb、buildx、思源全套字体、jmods、vim、chromedriver、mesa gallium/LLVM 驱动与 ICU 数据等），保留核心编译与运行能力
 RUN printf '%s\n%s\n' "${APK_MIRROR%/}/v3.25/main" "${APK_MIRROR%/}/v3.25/community" > /etc/apk/repositories \
-    && printf 'allow-scripts=node-pty,@deepseek-ai/dsh-subprocess-local,koffi,protobufjs\n' > /etc/npmrc \
     && apk add --no-cache \
        docker-cli docker-cli-compose kubectl helm openssh-client-default \
        rust cargo rustfmt rust-clippy go openjdk25-jdk maven \
@@ -123,16 +141,13 @@ COPY scripts/fix-musl-binaries.sh /usr/local/bin/fix-musl-binaries.sh
 # 一次性拷入同一输出树（preset-dsh、seed、pnpm-store、version），保留相互之间的硬链接
 COPY --from=dsh-builder /out/app-tree/ /app/
 
+# 运行依赖来自 prod-deps 锁一致安装并裁剪后的产物，node-pty 用 web-builder 预编译副本覆盖
 WORKDIR /app
-COPY package.json /tmp/root-package.json
-RUN node -e "const fs=require('fs');const root=JSON.parse(fs.readFileSync('/tmp/root-package.json','utf8'));const keep=['hono','@hono/node-server','http-proxy','ws','semver','yaml'];const deps={};for(const k of keep)deps[k]=root.dependencies[k];fs.writeFileSync('/app/package.json',JSON.stringify({name:'dsh-admin-runtime',private:true,type:'module',allowScripts:{'node-pty':true},dependencies:deps},null,2));" \
-    && rm -f /tmp/root-package.json \
-    && npm install --omit=dev --no-audit --no-fund \
-    && npm cache clean --force
+COPY --from=prod-deps /build/node_modules /app/node_modules
 COPY --from=web-builder /build/node_modules/node-pty /app/node_modules/node-pty
-RUN node -e "import('node-pty').then(m=>{const pty=m.default||m;const p=pty.spawn('/bin/sh',['-c','echo PROD_PTY_OK'],{name:'xterm'});let s='';p.onData(d=>{s+=d;});p.onExit(e=>{setTimeout(()=>{console.log('prod pty exitCode='+e.exitCode+' output='+JSON.stringify(s));process.exit(e.exitCode===0&&s.includes('PROD_PTY_OK')?0:1);},300);});setTimeout(()=>{process.exit(1);},10000).unref();})" \
-    && sh /usr/local/bin/fix-musl-binaries.sh /app/preset-dsh \
-    && sh /usr/local/bin/fix-musl-binaries.sh /app/seed
+RUN printf '{"name":"dsh-admin-runtime","private":true,"type":"module"}\n' > /app/package.json \
+    && node -e "import('node-pty').then(m=>{const pty=m.default||m;const p=pty.spawn('/bin/sh',['-c','echo PROD_PTY_OK'],{name:'xterm'});let s='';p.onData(d=>{s+=d;});p.onExit(e=>{setTimeout(()=>{console.log('prod pty exitCode='+e.exitCode+' output='+JSON.stringify(s));process.exit(e.exitCode===0&&s.includes('PROD_PTY_OK')?0:1);},300);});setTimeout(()=>{console.error('prod pty self-check timeout');process.exit(1);},10000);})" \
+    && rm -rf /root/.cache /root/.npm
 
 # 工具链与 node-pty 探测放在最终依赖就绪之后执行，确保 PTY 自检真实生效
 COPY scripts/verify-env.sh /tmp/verify-env.sh
@@ -151,8 +166,8 @@ RUN DSH_BIN="/app/preset-dsh/$(cat /app/version)/lib/node_modules/@deepseek-ai/d
 COPY scripts/verify-entrypoint.sh /tmp/verify-entrypoint.sh
 RUN sh /tmp/verify-entrypoint.sh && rm -f /tmp/verify-entrypoint.sh
 
-# 清理构建期自检产生的临时文件、缓存与测试配置残留
-RUN rm -rf /tmp/* /tmp/.[!.]* /var/cache/* /root/.cache /root/.npm /root/.config /root/.local /root/.mnemon /root/.m2 /root/.gitconfig 2>/dev/null || true
+# 清理构建期自检产生的临时文件、缓存与测试配置残留（含历史遗留的 /etc/npmrc）
+RUN rm -rf /tmp/* /tmp/.[!.]* /var/cache/* /root/.cache /root/.npm /root/.config /root/.local /root/.mnemon /root/.m2 /root/.gitconfig /etc/npmrc 2>/dev/null || true
 
 VOLUME ["/data"]
 EXPOSE 3080

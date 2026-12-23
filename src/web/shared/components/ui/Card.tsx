@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { tv } from 'tailwind-variants';
 
 const cardStyles = tv({
-  base: 'dsh-card bg-white border border-line rounded-xl p-4 sm:p-5 shadow-xs mb-4',
+  base: 'bg-white border border-line rounded-xl p-4 sm:p-5 shadow-xs mb-4',
 });
 
 interface CardProps {

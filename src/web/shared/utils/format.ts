@@ -17,7 +17,7 @@ export const formatBytes = (bytes: number | null | undefined): string => {
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
 };
 
-export const formatTime = (value: string | number | null | undefined, lang: 'zh' | 'en'): string => {
+export const formatTime = (value: string | number | null | undefined): string => {
   if (!value) {
     return '-';
   }
@@ -26,7 +26,7 @@ export const formatTime = (value: string | number | null | undefined, lang: 'zh'
   if (Number.isNaN(d.getTime())) {
     return '-';
   }
-  return d.toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-US', { hour12: false });
+  return d.toLocaleString('zh-CN', { hour12: false });
 };
 
 export const formatUptime = (seconds: number): string => {

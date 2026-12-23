@@ -1,20 +1,20 @@
-// 存储管理：磁盘占用统计、日志与临时目录清理、孤儿目录处理与 pnpm 维护
+// 存储管理：磁盘占用统计、日志与临时目录清理及 pnpm 维护
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { getConfig, updateConfig, effectiveRegistry } from './config';
-import { isProcessRunningFor } from './dsh';
+import { getConfig, effectiveRegistry } from './config';
+import { clearDshLogState, isProcessRunningFor } from './dsh';
 import { HttpError } from './http-error';
-import { paths, isSafeSegment } from './paths';
+import { paths } from './paths';
 import { listEnvironmentsView } from './services';
-import { createTask, finishTask, runCommand, listTasks, acquireEnvLock, releaseEnvLock, type Task } from './tasks';
-import { cachedDirSize, invalidateSizeCache, envHome, profileDirOf, listPrograms, listBackups, hasDshProgram, applyTemplateHome, allocateEnvId, writeEnvMeta } from './versions';
+import { createTask, finishTask, runCommand, acquireEnvLock, releaseEnvLock, acquireStoreLock, releaseStoreLock, hasRunningTaskWhere, type Task } from './tasks';
+import { cachedDirSize, invalidateSizeCache, envHome, profileDirOf, listPrograms, listBackups } from './versions';
+
+// 与 pnpm 安装或版本变更互斥的任务类型前缀，任务运行期间禁止安装清理与 pnpm 维护
+const INSTALL_TASK_TYPES = ['env-create', 'env-derive', 'env-version', 'dsh-install', 'plugin-install', 'plugin-batch', 'plugin-sync'];
 
 const hasRunningInstallTask = (): boolean => {
-  return listTasks().some((t) => t.status === 'running' && (
-    t.type.startsWith('env-create') || t.type.startsWith('env-derive') || t.type.startsWith('env-version') ||
-    t.type === 'dsh-install' || t.type === 'plugin-install' || t.type === 'plugin-batch' || t.type === 'plugin-sync'
-  ));
+  return hasRunningTaskWhere((t) => INSTALL_TASK_TYPES.some((prefix) => t.type.startsWith(prefix)));
 };
 
 export const getStorageOverview = async (force = false) => {
@@ -28,7 +28,6 @@ export const getStorageOverview = async (force = false) => {
     stat = { total: Number(s.blocks) * Number(s.bsize), avail: Number(s.bavail) * Number(s.bsize) };
   } catch { }
 
-  const cfg = getConfig();
   const envs = await listEnvironmentsView();
   const envDetails = await Promise.all(envs.map(async (e) => {
     const home = envHome(e.id);
@@ -44,13 +43,11 @@ export const getStorageOverview = async (force = false) => {
   }));
 
   const programs = await listPrograms();
-  let tempDirsSize = 0;
   let tempDirsCount = 0;
   try {
     for (const n of fs.readdirSync(paths.dshInstallDir)) {
       if (n.startsWith('.tmp-') || n.startsWith('.installing-')) {
         tempDirsCount++;
-        tempDirsSize += await cachedDirSize(path.join(paths.dshInstallDir, n), force);
       }
     }
   } catch { }
@@ -63,32 +60,6 @@ export const getStorageOverview = async (force = false) => {
   const backups = await listBackups();
   const backupsTotalSize = backups.reduce((acc, b) => acc + b.size, 0);
 
-  const orphanDirs: string[] = [];
-  try {
-    for (const n of fs.readdirSync(paths.envsDir)) {
-      const full = path.join(paths.envsDir, n);
-      if (fs.statSync(full).isDirectory() && isSafeSegment(n) && !cfg.environments[n]) {
-        if (!orphanDirs.includes(n)) {
-          orphanDirs.push(n);
-        }
-      }
-    }
-  } catch { }
-
-  const orphanItems = await Promise.all(orphanDirs.map(async (d) => ({
-    id: d,
-    size: await cachedDirSize(envHome(d), force),
-    running: isProcessRunningFor(d),
-  })));
-
-  const missingDirs = Object.entries(cfg.environments)
-    .filter(([id]) => !fs.existsSync(envHome(id)))
-    .map(([id, m]) => ({ id, name: m.name, isCurrent: cfg.currentEnvId === id }));
-
-  const missingPrograms = Object.entries(cfg.environments)
-    .filter(([, m]) => !hasDshProgram(m.dshVersion))
-    .map(([id, m]) => ({ id, name: m.name, dshVersion: m.dshVersion }));
-
   return {
     disk: {
       total: stat.total,
@@ -98,20 +69,17 @@ export const getStorageOverview = async (force = false) => {
     },
     envs: envDetails,
     programs: programs.map((p) => ({ dirName: p.dirName, version: p.version, size: p.size, isPreset: p.isPreset, usedByCount: p.usedByCount })),
-    tempDirs: { size: tempDirsSize, count: tempDirsCount },
+    tempDirs: { count: tempDirsCount },
     pnpmStore: { path: paths.pnpmStoreDir, size: pnpmStoreSize },
     log: { path: paths.dshLogFile, size: logSize },
     backups: { count: backups.length, size: backupsTotalSize },
-    orphans: {
-      envDirs: orphanItems,
-      missingEnvData: missingDirs,
-      missingPrograms,
-    },
   };
 };
 
+/** 清空 DSH 日志：同一同步流程内重置内存日志状态并截断磁盘日志文件。 */
 export const clearDshLogFile = (): void => {
   try {
+    clearDshLogState();
     fs.mkdirSync(path.dirname(paths.dshLogFile), { recursive: true });
     fs.writeFileSync(paths.dshLogFile, '', { flag: 'w' });
   } catch (e) {
@@ -157,62 +125,6 @@ export const cleanInstallTempDirs = (): { removed: number } => {
   return { removed: count };
 };
 
-export const removeOrphanEnvDir = (id: string): void => {
-  const cfg = getConfig();
-  if (cfg.environments[id]) {
-    throw new HttpError(400, '该目录已登记在环境中，请通过环境删除功能处理');
-  }
-  if (isProcessRunningFor(id)) {
-    throw new HttpError(409, '该目录正在被运行进程使用');
-  }
-  fs.rmSync(envHome(id), { recursive: true, force: true });
-  invalidateSizeCache();
-};
-
-export const registerOrphanEnvDir = (id: string, dshVersion?: string): void => {
-  const cfg = getConfig();
-  if (cfg.environments[id]) {
-    throw new HttpError(400, '环境记录已存在');
-  }
-  if (!fs.existsSync(envHome(id))) {
-    throw new HttpError(404, '目录不存在');
-  }
-  writeEnvMeta(id, {
-    name: id,
-    dshVersion: dshVersion || Object.values(cfg.environments)[0]?.dshVersion || '',
-    workDir: paths.workDir,
-    note: '从孤儿目录重新登记',
-    createdAt: new Date().toISOString(),
-    template: 'seed',
-  });
-};
-
-export const removeStaleEnvRecord = (id: string): void => {
-  const cfg = getConfig();
-  if (fs.existsSync(envHome(id))) {
-    throw new HttpError(400, '数据目录存在，不能按失效记录移除');
-  }
-  updateConfig((c) => {
-    delete c.environments[id];
-    if (c.currentEnvId === id) {
-      c.currentEnvId = Object.keys(c.environments)[0] || '';
-    }
-  });
-};
-
-export const rebuildMissingEnvData = (id: string): void => {
-  const cfg = getConfig();
-  const meta = cfg.environments[id];
-  if (!meta) {
-    throw new HttpError(404, '环境记录不存在');
-  }
-  if (fs.existsSync(envHome(id))) {
-    throw new HttpError(400, '数据目录已存在');
-  }
-  applyTemplateHome(envHome(id));
-  invalidateSizeCache();
-};
-
 export const pnpmMaintenanceTask = (envId: string | null, action: 'prune-deps' | 'prune-store'): Task => {
   const label = action === 'prune-deps' ? `清理孤儿依赖 (${envId})` : '清理 pnpm 包缓存';
   const locks = envId ? [envId] : [];
@@ -224,6 +136,15 @@ export const pnpmMaintenanceTask = (envId: string | null, action: 'prune-deps' |
   }
   for (const id of locks) {
     acquireEnvLock(id, label);
+  }
+  // pnpm store 全局互斥：与插件安装及并发 prune 任务共用同一把锁
+  try {
+    acquireStoreLock(label);
+  } catch (e) {
+    for (const id of locks) {
+      releaseEnvLock(id);
+    }
+    throw e;
   }
   const task = createTask('storage-clean', label, envId || undefined);
   void (async () => {
@@ -244,6 +165,7 @@ export const pnpmMaintenanceTask = (envId: string | null, action: 'prune-deps' |
       for (const id of locks) {
         releaseEnvLock(id);
       }
+      releaseStoreLock();
     }
   })();
   return task;

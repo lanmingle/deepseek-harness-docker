@@ -5,15 +5,24 @@ import path from 'node:path';
 import { atomicWriteJson, getConfig, updateConfig, readJsonSafe, effectiveRegistry, type EnvMeta } from './config';
 import { HttpError } from './http-error';
 import { paths, isSafeSegment } from './paths';
-import { runCommand, appendTaskLog, type Task } from './tasks';
+import { runCommand, appendTaskLog, hasRunningTaskWhere, type Task } from './tasks';
 
+// 跨设备复制时先落到目标同文件系统的临时目录再 rename 就位，避免 dest 出现半成品
 export const moveDir = (src: string, dest: string): void => {
   try {
     fs.renameSync(src, dest);
   } catch (e) {
     if (e instanceof Error && (e as NodeJS.ErrnoException).code === 'EXDEV') {
-      fs.cpSync(src, dest, { recursive: true, dereference: false });
-      fs.rmSync(src, { recursive: true, force: true });
+      const tmpDest = path.join(path.dirname(dest), `.tmp-move-${process.pid}-${Math.random().toString(36).slice(2, 8)}`);
+      try {
+        fs.rmSync(tmpDest, { recursive: true, force: true });
+        fs.cpSync(src, tmpDest, { recursive: true, dereference: false });
+        fs.renameSync(tmpDest, dest);
+        fs.rmSync(src, { recursive: true, force: true });
+      } catch (copyErr) {
+        try { fs.rmSync(tmpDest, { recursive: true, force: true }); } catch { }
+        throw copyErr;
+      }
     } else {
       throw e;
     }
@@ -75,18 +84,22 @@ export const fixKoffiMuslInDir = (rootDir: string): number => {
   return fixed;
 };
 
-/** 将旧版分散的数据目录迁移到统一子目录结构，兼容已有数据卷。 */
+/** 将旧版分散的数据目录迁移到统一子目录结构，兼容已有数据卷；三组迁移互相独立容错。 */
 export const migrateDataLayout = (): void => {
+  const dataDir = paths.dataDir;
+  const logsDir = paths.logsDir;
+  const envBackupsDir = paths.backupsDir;
+  const toolBackupsDir = paths.toolBackupsDir;
   try {
-    const dataDir = paths.dataDir;
-    const logsDir = paths.logsDir;
-    const envBackupsDir = paths.backupsDir;
-    const toolBackupsDir = paths.toolBackupsDir;
     fs.mkdirSync(logsDir, { recursive: true });
     fs.mkdirSync(envBackupsDir, { recursive: true });
     fs.mkdirSync(toolBackupsDir, { recursive: true });
     fs.mkdirSync(paths.cacheDir, { recursive: true });
-    // 旧日志文件从 /data 根目录迁入 /data/logs
+  } catch (e) {
+    console.error('[manager] 数据目录初始化失败:', e instanceof Error ? e.message : String(e));
+  }
+  // 旧日志文件从 /data 根目录迁入 /data/logs
+  try {
     for (const name of ['dsh.log', 'dsh.log.1', 'operations.log']) {
       const oldFile = path.join(dataDir, name);
       const newFile = path.join(logsDir, name);
@@ -94,7 +107,11 @@ export const migrateDataLayout = (): void => {
         moveDir(oldFile, newFile);
       }
     }
-    // 旧工具配置备份目录 /data/config-backups 迁入 /data/backups/tool-configs
+  } catch (e) {
+    console.error('[manager] 旧日志迁移失败:', e instanceof Error ? e.message : String(e));
+  }
+  // 旧工具配置备份目录 /data/config-backups 迁入 /data/backups/tool-configs
+  try {
     const oldToolBackups = path.join(dataDir, 'config-backups');
     if (fs.existsSync(oldToolBackups) && fs.statSync(oldToolBackups).isDirectory()) {
       for (const entry of fs.readdirSync(oldToolBackups)) {
@@ -106,7 +123,11 @@ export const migrateDataLayout = (): void => {
       }
       try { fs.rmSync(oldToolBackups, { recursive: true, force: true }); } catch { }
     }
-    // 旧环境备份直接放在 /data/backups 下，迁入 /data/backups/envs 子目录
+  } catch (e) {
+    console.error('[manager] 工具配置备份迁移失败:', e instanceof Error ? e.message : String(e));
+  }
+  // 旧环境备份直接放在 /data/backups 下，迁入 /data/backups/envs 子目录
+  try {
     const backupsRoot = paths.backupsRootDir;
     if (fs.existsSync(backupsRoot) && fs.statSync(backupsRoot).isDirectory()) {
       for (const entry of fs.readdirSync(backupsRoot)) {
@@ -123,7 +144,7 @@ export const migrateDataLayout = (): void => {
       }
     }
   } catch (e) {
-    console.error('[manager] 数据目录迁移失败:', e instanceof Error ? e.message : String(e));
+    console.error('[manager] 旧环境备份迁移失败:', e instanceof Error ? e.message : String(e));
   }
 };
 
@@ -136,6 +157,8 @@ export const presetVersion = (): string => {
   } catch { }
   try {
     const dirs = fs.readdirSync(paths.dshInstallDir).filter((d) => !d.startsWith('.') && isSafeSegment(d) && hasDshProgram(d));
+    // 取版本号最大的已安装程序作为兜底预装版本
+    dirs.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
     return dirs[0] || '';
   } catch { return ''; }
 };
@@ -159,15 +182,24 @@ export const dshEntryJs = (ver: string): string => {
   return path.join(dshPkgDir(ver), 'lib', 'bin.js');
 };
 
+/** 判断版本目录内是否为完整的 DSH 程序：入口 bin.js、包 package.json 与包目录均需存在。 */
 export const hasDshProgram = (ver: string): boolean => {
   // 非法版本目录名直接判定为未安装，避免上层列表接口因异常不可用
   if (!ver || !isSafeSegment(ver)) {
     return false;
   }
-  return Boolean(fs.existsSync(dshEntryJs(ver)));
+  try {
+    const pkgDir = dshPkgDir(ver);
+    return fs.existsSync(dshEntryJs(ver))
+      && fs.existsSync(path.join(pkgDir, 'package.json'))
+      && fs.statSync(pkgDir).isDirectory();
+  } catch {
+    return false;
+  }
 };
 
-/** 确保镜像预装版本在运行目录中存在，被外部挂载卷覆盖时自动从 /app/preset-dsh 恢复。
+/** 确保镜像预装版本在运行目录中存在，被外部挂载卷覆盖时从 /app/preset-dsh 原子恢复。
+ * 恢复过程先在目标父目录建临时目录完整复制并做 musl 对齐，旧残目录挪为 .incomplete 后再 rename 就位。
  */
 export const ensurePresetProgram = (): void => {
   const pv = presetVersion();
@@ -179,10 +211,29 @@ export const ensurePresetProgram = (): void => {
     return;
   }
   const dest = path.join(paths.dshInstallDir, pv);
-  fs.mkdirSync(dest, { recursive: true });
-  fs.cpSync(src, dest, { recursive: true, dereference: false });
-  fixKoffiMuslInDir(dest);
-  invalidateSizeCache();
+  const parent = path.dirname(dest);
+  fs.mkdirSync(parent, { recursive: true });
+  const tmp = path.join(parent, `.preset-restore-${process.pid}-${Math.random().toString(36).slice(2, 8)}`);
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.mkdirSync(tmp, { recursive: true });
+    fs.cpSync(src, tmp, { recursive: true, dereference: false });
+    fixKoffiMuslInDir(tmp);
+    if (fs.existsSync(dest)) {
+      const stale = `${dest}.incomplete-${Date.now()}`;
+      try {
+        fs.renameSync(dest, stale);
+      } catch {
+        fs.rmSync(dest, { recursive: true, force: true });
+      }
+    }
+    fs.renameSync(tmp, dest);
+    invalidateSizeCache();
+  } catch (e) {
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { }
+    console.error('[manager] 预装 DSH 程序恢复失败:', e instanceof Error ? e.message : String(e));
+    throw e;
+  }
 };
 
 export const readInstalledDshVersion = (dirName: string): string => {
@@ -201,29 +252,49 @@ export const profileDirOf = (home: string): string => {
   return path.join(home, 'profiles', 'web');
 };
 
+/** 有界并发统计目录占用字节数：按层分批（每批最多 16 个目录并发扫描），符号链接只计链接自身大小，读取失败按 0 处理。
+ * @param dir 待统计的目录
+ * @returns 目录内文件与符号链接占用字节总和
+ */
 export const dirSizeBytes = async (dir: string): Promise<number> => {
-  let entries: fs.Dirent[];
-  try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return 0; }
-  const sizes = await Promise.all(entries.map(async (entry): Promise<number> => {
-    const full = path.join(dir, entry.name);
-    try {
-      if (entry.isSymbolicLink()) {
-        const st = await fs.promises.lstat(full);
-        return st.size;
+  const CONCURRENCY = 16;
+  const pending: string[] = [dir];
+  const batchTotals: number[] = [];
+  while (pending.length > 0) {
+    const batch = pending.splice(0, CONCURRENCY);
+    const results = await Promise.all(batch.map(async (current) => {
+      const sizes: number[] = [];
+      const subDirs: string[] = [];
+      let entries: fs.Dirent[];
+      try {
+        entries = await fs.promises.readdir(current, { withFileTypes: true });
+      } catch {
+        return { sum: 0, subDirs };
       }
-      if (entry.isDirectory()) {
-        return await dirSizeBytes(full);
+      for (const entry of entries) {
+        const full = path.join(current, entry.name);
+        try {
+          if (entry.isSymbolicLink()) {
+            sizes.push((await fs.promises.lstat(full)).size);
+          } else if (entry.isDirectory()) {
+            subDirs.push(full);
+          } else if (entry.isFile()) {
+            sizes.push((await fs.promises.stat(full)).size);
+          }
+        } catch {
+          // 单个条目读取失败按 0 处理
+        }
       }
-      if (entry.isFile()) {
-        const st = await fs.promises.stat(full);
-        return st.size;
+      return { sum: sizes.reduce((acc, n) => acc + n, 0), subDirs };
+    }));
+    for (const r of results) {
+      batchTotals.push(r.sum);
+      for (const sub of r.subDirs) {
+        pending.push(sub);
       }
-      return 0;
-    } catch {
-      return 0;
     }
-  }));
-  return sizes.reduce((acc, n) => acc + n, 0);
+  }
+  return batchTotals.reduce((acc, n) => acc + n, 0);
 };
 
 const sizeCache = new Map<string, { at: number; p: Promise<number> }>();
@@ -300,10 +371,14 @@ export const installProgramInto = async (spec: string, task: Task): Promise<stri
       throw new Error('安装完成但未找到有效的 DSH package.json 版本号');
     }
     const dest = path.join(paths.dshInstallDir, realVersion);
-    if (fs.existsSync(dest)) {
+    if (hasDshProgram(realVersion)) {
       appendTaskLog(task, `[manager] 版本 ${realVersion} 已存在于库中，直接复用`);
       fs.rmSync(tmpDir, { recursive: true, force: true });
       return realVersion;
+    }
+    if (fs.existsSync(dest)) {
+      appendTaskLog(task, `[manager] 检测到残缺的版本目录 ${realVersion}，移除后重新就位`);
+      fs.rmSync(dest, { recursive: true, force: true });
     }
     moveDir(tmpDir, dest);
     const fixedKoffi = fixKoffiMuslInDir(dest);
@@ -320,13 +395,22 @@ export const installProgramInto = async (spec: string, task: Task): Promise<stri
   }
 };
 
+/** 是否存在正在运行的环境变版/派生/创建任务，此时删除程序版本可能破坏在途任务。 */
+const hasRunningVersionTask = (): boolean => {
+  return hasRunningTaskWhere((t) => t.type === 'env-version-change' || t.type === 'env-derive' || t.type === 'env-create');
+};
+
 export const removePrograms = (dirNames: string[]): { succeeded: string[]; failed: { target: string; reason: string }[] } => {
   const succeeded: string[] = [];
   const failed: { target: string; reason: string }[] = [];
+  const busy = hasRunningVersionTask();
   for (const name of dirNames) {
     try {
       if (!isSafeSegment(name)) {
         throw new Error('非法目录名');
+      }
+      if (busy) {
+        throw new Error('有环境变版或创建任务正在运行，请稍后再删除程序版本');
       }
       // 预装版本承担运行回退职责，禁止删除
       if (name === presetVersion()) {
@@ -352,11 +436,16 @@ export const removePrograms = (dirNames: string[]): { succeeded: string[]; faile
 export const pruneUnusedPrograms = async () => {
   const all = await listPrograms();
   const targets = all.filter((p) => p.usedByCount === 0 && !p.isPreset).map((p) => p.dirName);
+  const skippedPreset = all.filter((p) => p.usedByCount === 0 && p.isPreset).map((p) => p.dirName);
+  if (hasRunningVersionTask()) {
+    return { succeeded: [], failed: [], skippedPreset, skippedRunning: targets };
+  }
   const res = removePrograms(targets);
-  return { ...res, skippedPreset: all.filter((p) => p.usedByCount === 0 && p.isPreset).map((p) => p.dirName) };
+  return { ...res, skippedPreset, skippedRunning: [] as string[] };
 };
 
-const SESSION_EXCLUDE_TOP = new Set(['sessions', 'session-store', 'storages', 'storage', 'logs', 'cache', '.cache']);
+// 克隆环境数据时排除的顶层条目：仅历史会话、日志与缓存，保留 storages/storage 等工作区与模型配置
+const SESSION_EXCLUDE_TOP = new Set(['sessions', 'session-store', 'logs', 'cache', '.cache']);
 
 export const cloneHome = (srcHome: string, dstHome: string, includeSessions = true): void => {
   fs.mkdirSync(dstHome, { recursive: true });
@@ -388,9 +477,21 @@ export const cloneHome = (srcHome: string, dstHome: string, includeSessions = tr
 
 export const applyTemplateHome = (dstHome: string): void => {
   fs.mkdirSync(dstHome, { recursive: true });
-  if (fs.existsSync(path.join(paths.seedDir, 'profiles', 'web', 'package.json'))) {
-    fs.cpSync(paths.seedDir, dstHome, { recursive: true, dereference: false, force: true });
+  if (!fs.existsSync(path.join(paths.seedDir, 'profiles', 'web', 'package.json'))) {
+    throw new HttpError(500, '镜像默认种子缺失：未找到 profiles/web/package.json，无法按模板初始化环境');
   }
+  fs.cpSync(paths.seedDir, dstHome, { recursive: true, dereference: false, force: true });
+};
+
+/** 仅补充镜像种子中缺失的文件，不覆盖目标环境已有的 package.json 等用户文件。
+ * @param dstHome 目标环境数据目录
+ */
+export const applyTemplateHomeMissingOnly = (dstHome: string): void => {
+  fs.mkdirSync(dstHome, { recursive: true });
+  if (!fs.existsSync(path.join(paths.seedDir, 'profiles', 'web', 'package.json'))) {
+    throw new HttpError(500, '镜像默认种子缺失：未找到 profiles/web/package.json，无法按模板初始化环境');
+  }
+  fs.cpSync(paths.seedDir, dstHome, { recursive: true, dereference: false, force: false });
 };
 
 export const allocateEnvId = (preferred?: string): string => {
@@ -427,7 +528,7 @@ export const copyEnvToBackup = (envId: string, reason: string): string | null =>
     return null;
   }
   const ts = new Date().toISOString().replace(/[:.]/g, '-');
-  const dirName = `${envId}-${ts}`;
+  const dirName = `${envId}-${ts}-${Math.random().toString(36).slice(2, 5)}`;
   fs.mkdirSync(paths.backupsDir, { recursive: true });
   const dest = path.join(paths.backupsDir, dirName);
   fs.cpSync(src, dest, { recursive: true, dereference: false, force: true });
@@ -439,6 +540,7 @@ export const copyEnvToBackup = (envId: string, reason: string): string | null =>
     workDir: meta?.workDir || paths.workDir,
     createdAt: new Date().toISOString(),
     reason,
+    template: meta?.template || 'seed',
   });
   return dirName;
 };
@@ -463,6 +565,7 @@ export const moveEnvToBackup = (envId: string, reason: string): string | null =>
     workDir: meta?.workDir || paths.workDir,
     createdAt: new Date().toISOString(),
     reason,
+    template: meta?.template || 'seed',
   });
   return dirName;
 };
@@ -471,10 +574,17 @@ export const listBackups = async () => {
   fs.mkdirSync(paths.backupsDir, { recursive: true });
   let dirs: string[] = [];
   try {
-    dirs = fs.readdirSync(paths.backupsDir).filter((n) => fs.statSync(path.join(paths.backupsDir, n)).isDirectory());
+    // 逐条容错：单个悬空软链或坏条目不影响其余备份的展示
+    dirs = fs.readdirSync(paths.backupsDir).filter((n) => {
+      try {
+        return fs.statSync(path.join(paths.backupsDir, n)).isDirectory();
+      } catch {
+        return false;
+      }
+    });
   } catch { }
   const list = await Promise.all(dirs.map(async (dirName) => {
-    const info = readJsonSafe<{ envName?: string; sourceEnvId?: string; dshVersion?: string; createdAt?: string; reason?: string }>(backupMetaFile(dirName), {});
+    const info = readJsonSafe<{ envName?: string; sourceEnvId?: string; dshVersion?: string; createdAt?: string; reason?: string; template?: string }>(backupMetaFile(dirName), {});
     const size = await cachedDirSize(path.join(paths.backupsDir, dirName));
     return {
       dirName,
@@ -482,6 +592,7 @@ export const listBackups = async () => {
       dshVersion: info.dshVersion || '',
       createdAt: info.createdAt || null,
       reason: info.reason || '',
+      template: info.template || 'seed',
       size,
       path: path.join(paths.backupsDir, dirName),
     };
@@ -512,16 +623,27 @@ export const removeBackups = (dirNames: string[]): { succeeded: string[]; failed
 export const removeOldBackups = (days: number): string[] => {
   const cutoff = Date.now() - days * 24 * 3600 * 1000;
   const toDelete: string[] = [];
-  for (const file of fs.readdirSync(paths.backupsDir)) {
-    const info = readJsonSafe<{ createdAt?: string }>(backupMetaFile(file), {});
-    const dir = path.join(paths.backupsDir, file);
-    if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
-      continue;
+  try {
+    fs.mkdirSync(paths.backupsDir, { recursive: true });
+    for (const file of fs.readdirSync(paths.backupsDir)) {
+      try {
+        const info = readJsonSafe<{ createdAt?: string }>(backupMetaFile(file), {});
+        const dir = path.join(paths.backupsDir, file);
+        const st = fs.lstatSync(dir);
+        if (!st.isDirectory()) {
+          continue;
+        }
+        const t = Date.parse(info.createdAt || '') || st.mtimeMs;
+        if (t < cutoff) {
+          toDelete.push(file);
+        }
+      } catch {
+        // 单条备份读取失败时跳过，避免阻断其余旧备份清理
+      }
     }
-    const t = Date.parse(info.createdAt || '') || fs.statSync(dir).mtimeMs;
-    if (t < cutoff) {
-      toDelete.push(file);
-    }
+  } catch (e) {
+    console.error('[manager] 清理旧备份失败:', e instanceof Error ? e.message : String(e));
+    return [];
   }
   return removeBackups(toDelete).succeeded;
 };

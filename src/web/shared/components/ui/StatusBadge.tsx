@@ -31,7 +31,6 @@ export interface CompatBadgeProps {
 
 export function CompatBadge(props: CompatBadgeProps) {
   const { t } = useI18n();
-  // 匹配分支判断条件：props.status) {
   switch (props.status) {
     case 'compatible':
       return <Badge tone="green">{t('compatible')}</Badge>;

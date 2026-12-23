@@ -1,5 +1,8 @@
-// metrics.ts 模块：通过读取 Linux /proc 分解统计管理服务、DSH 主进程与各插件子进程的内存占用
+// 内存分解统计：读取 Linux /proc 按 PPID 进程树归类管理服务、DSH 主进程、插件、终端与其它进程
 import fs from 'node:fs';
+
+import { getDshStatus } from './dsh';
+import { getTerminalPtyPids } from './terminal';
 
 // 单个进程的内存明细记录
 export interface MemoryProcessItem {
@@ -27,7 +30,7 @@ export interface MemoryBreakdown {
   terminalTotalRss: number;
   /** 其余辅助进程合计常驻内存字节数 */
   otherTotalRss: number;
-  /** 容器内全部可见进程常驻内存总和 */
+  /** 容器内全部可见进程常驻内存（RSS）总和，共享内存页会被重复计数 */
   totalRss: number;
   /** 按常驻内存从大到小排列的主要进程明细 */
   topProcesses: MemoryProcessItem[];
@@ -45,23 +48,96 @@ const readRssBytes = (pid: number): number => {
   }
 };
 
-const classifyProcess = (pid: number, cmdline: string): { kind: MemoryProcessItem['kind']; label: string } => {
-  if (pid === process.pid || cmdline.includes('/app/server.js')) {
+// 读取 /proc/<pid>/stat 的父进程号：进程名可能含空格与括号，需从最后一个 ')' 之后切分
+const readPpid = (pid: number): number | null => {
+  try {
+    const raw = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const closeIdx = raw.lastIndexOf(')');
+    if (closeIdx === -1) {
+      return null;
+    }
+    const fields = raw.slice(closeIdx + 1).trim().split(/\s+/);
+    // fields[0] 为 state，fields[1] 为 ppid
+    const ppid = Number(fields[1]);
+    return Number.isInteger(ppid) && ppid >= 0 ? ppid : null;
+  } catch {
+    return null;
+  }
+};
+
+const collectSubtree = (root: number, children: Map<number, number[]>): Set<number> => {
+  const result = new Set<number>();
+  if (!Number.isInteger(root) || root <= 0) {
+    return result;
+  }
+  const stack: number[] = [root];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    if (result.has(cur)) {
+      continue;
+    }
+    result.add(cur);
+    for (const child of children.get(cur) || []) {
+      if (!result.has(child)) {
+        stack.push(child);
+      }
+    }
+  }
+  return result;
+};
+
+const extractNodeModuleName = (cmdline: string): string | null => {
+  const match = cmdline.match(/(?:^|[\s/])node_modules\/(@[^/\s]+\/[^/\s]+|[^/\s@][^/\s]*)/);
+  return match ? match[1] : null;
+};
+
+const labelFromPluginCmdline = (cmdline: string): string => {
+  const pkg = extractNodeModuleName(cmdline);
+  if (pkg) {
+    const tail = cmdline.split(/\s+/).find((a) => /\.(m?js|cjs)$/.test(a));
+    const base = tail ? tail.split('/').pop() || '' : '';
+    const suffix = base && base !== 'index.js' ? `（${base}）` : '';
+    return `插件子进程：${pkg}${suffix}`;
+  }
+  const first = cmdline.split(/\s+/).filter(Boolean)[0] || '';
+  const base = (first.split('/').pop() || '').slice(0, 40);
+  return base ? `插件子进程：${base}` : '插件子进程';
+};
+
+interface ClassifyContext {
+  dshPid: number | null;
+  dshTree: Set<number>;
+  terminalTree: Set<number>;
+  ptyRoots: Set<number>;
+}
+
+const classifyProcess = (pid: number, cmdline: string, ctx: ClassifyContext): { kind: MemoryProcessItem['kind']; label: string } => {
+  if (pid === process.pid) {
     return { kind: 'management', label: '管理服务（Hono 后端）' };
   }
-  if (cmdline.includes('lib/bin.js web') || cmdline.includes('dsh/lib/bin.js')) {
+  if (ctx.terminalTree.has(pid)) {
+    const first = cmdline.split(/\s+/).filter(Boolean)[0] || '';
+    const base = first.split('/').pop() || '';
+    if (ctx.ptyRoots.has(pid) || base === 'bash' || base === 'sh') {
+      return { kind: 'terminal', label: '终端会话（Bash）' };
+    }
+    return { kind: 'terminal', label: `终端会话子进程：${base.slice(0, 40)}` };
+  }
+  if (ctx.dshPid !== null && pid === ctx.dshPid) {
     return { kind: 'dsh-main', label: 'DSH 主进程（含已加载插件）' };
+  }
+  if (ctx.dshTree.has(pid)) {
+    return { kind: 'plugin', label: labelFromPluginCmdline(cmdline) };
   }
   if (/^(\/\S*\/)?bash\b/.test(cmdline) || /^bash\b/.test(cmdline)) {
     return { kind: 'terminal', label: '终端会话（Bash）' };
   }
-  const nm = cmdline.match(/node_modules\/(@[^/]+\/[^/]+|[^/@][^/]*)/);
+  const nm = extractNodeModuleName(cmdline);
   if (nm) {
-    const pkg = nm[1];
     const tail = cmdline.split(/\s+/).find((a) => /\.(m?js|cjs)$/.test(a));
     const base = tail ? tail.split('/').pop() || '' : '';
     const suffix = base && base !== 'index.js' ? `（${base}）` : '';
-    return { kind: 'plugin', label: `插件子进程：${pkg}${suffix}` };
+    return { kind: 'plugin', label: `插件子进程：${nm}${suffix}` };
   }
   if (cmdline.includes('chromium') || cmdline.includes('Xvfb')) {
     return { kind: 'plugin', label: cmdline.includes('Xvfb') ? '虚拟显示服务（Xvfb）' : 'Chromium 浏览器进程' };
@@ -90,6 +166,48 @@ export const getMemoryBreakdown = (): MemoryBreakdown => {
     };
   }
 
+  // 先构建完整 PPID 进程树，再结合 DSH 主进程与 PTY 根 PID 归类各自后代
+  const children = new Map<number, number[]>();
+  for (const p of pids) {
+    const pid = Number(p);
+    const ppid = readPpid(pid);
+    if (ppid === null || ppid <= 0) {
+      continue;
+    }
+    const list = children.get(ppid);
+    if (list) {
+      list.push(pid);
+    } else {
+      children.set(ppid, [pid]);
+    }
+  }
+
+  let dshPid: number | null = null;
+  try {
+    const status = getDshStatus();
+    if (typeof status.pid === 'number' && status.pid > 0 && status.pid !== process.pid) {
+      dshPid = status.pid;
+    }
+  } catch {
+    dshPid = null;
+  }
+
+  let ptyRoots: number[] = [];
+  try {
+    ptyRoots = getTerminalPtyPids();
+  } catch {
+    ptyRoots = [];
+  }
+  const ptyRootSet = new Set<number>(ptyRoots.filter((pid) => Number.isInteger(pid) && pid > 0));
+  const terminalTree = new Set<number>();
+  for (const root of ptyRootSet) {
+    for (const pid of collectSubtree(root, children)) {
+      terminalTree.add(pid);
+    }
+  }
+  const dshTree = dshPid !== null ? collectSubtree(dshPid, children) : new Set<number>();
+  const ctx: ClassifyContext = { dshPid, dshTree, terminalTree, ptyRoots: ptyRootSet };
+
   for (const p of pids) {
     const pid = Number(p);
     const rssBytes = readRssBytes(pid);
@@ -105,7 +223,7 @@ export const getMemoryBreakdown = (): MemoryBreakdown => {
     if (!cmdline) {
       continue;
     }
-    const { kind, label } = classifyProcess(pid, cmdline);
+    const { kind, label } = classifyProcess(pid, cmdline, ctx);
     items.push({ pid, kind, label, rssBytes });
   }
 

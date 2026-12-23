@@ -17,10 +17,13 @@ import { useTaskStore } from '@/stores/taskStore';
  */
 export function OverviewPage() {
   const status = useSystemStore((s) => s.status);
+  const error = useSystemStore((s) => s.error);
+  const fetchState = useSystemStore((s) => s.fetchState);
   const controlDsh = useSystemStore((s) => s.controlDsh);
   const openTask = useTaskStore((s) => s.openTask);
-  const { t, lang } = useI18n();
+  const { t } = useI18n();
   const [mem, setMem] = useState<MemoryBreakdown | null>(null);
+  const [toolchainRefreshing, setToolchainRefreshing] = useState(false);
 
   // 每 6 秒拉取一次进程内存分解数据（Hook 放在条件返回之前保证顺序固定）
   useEffect(() => {
@@ -46,11 +49,20 @@ export function OverviewPage() {
   }, []);
 
   if (!status) {
+    if (error) {
+      return (
+        <Card>
+          <div className="text-sm text-red-600">系统状态加载失败：{error}</div>
+          <Button size="sm" variant="primary" className="mt-3" onClick={() => void fetchState()}>重试</Button>
+        </Card>
+      );
+    }
     return <Card>{t('loading')}</Card>;
   }
 
   const d = status.dsh;
-  const env = status.environments.find((e) => e.id === d.runningEnvId || e.isCurrent);
+  // 优先精确匹配运行环境，未运行时再回退当前激活环境，避免名称与版本错配
+  const env = status.environments.find((e) => e.id === d.runningEnvId) ?? status.environments.find((e) => e.isCurrent);
   const fb = status.runtimeFallback;
 
   const handleControl = async (action: 'start' | 'stop' | 'restart'): Promise<void> => {
@@ -68,6 +80,18 @@ export function OverviewPage() {
     }
   };
 
+  const handleRefreshToolchains = async (): Promise<void> => {
+    setToolchainRefreshing(true);
+    try {
+      await request('/toolchains/refresh', { method: 'POST' });
+      await fetchState();
+    } catch (e: unknown) {
+      showToast(e instanceof Error ? e.message : String(e), 'error');
+    } finally {
+      setToolchainRefreshing(false);
+    }
+  };
+
   return (
     <div>
       {fb && <div className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-sm">当前环境绑定的 DSH 版本 {fb.from} 未安装，已临时使用镜像预装版本 {fb.to} 运行。</div>}
@@ -77,7 +101,7 @@ export function OverviewPage() {
           <p className="text-xs text-slate-500">进程 PID：{d.pid || '-'} · 运行时长：{formatUptime(d.uptimeSec)}</p>
         </Card>
         <Card className="!mb-0" title="当前环境">
-          <div className="text-base font-semibold">{env ? env.name : '-'} <Badge tone="blue">{d.runningDshVersion || '-'}</Badge></div>
+          <div className="text-base font-semibold">{env ? env.name : '-'} <Badge tone="blue">{d.runningDshVersion || env?.dshVersion || '-'}</Badge></div>
           <p className="text-xs text-slate-500 mt-1.5">镜像预装版本：{status.presetVersion}</p>
         </Card>
         <Card className="!mb-0" title="远程访问适配">
@@ -133,7 +157,7 @@ export function OverviewPage() {
               </div>
             </div>
             <div className="text-xs text-slate-500 bg-slate-50 rounded-lg p-2.5 border border-line">
-              说明：管理后端内存占用较低，主要内存来自 DSH 主进程及各插件派生的常驻子进程（如上下文服务、浏览器 CDP 推流 worker 与移动端 sidecar）。停用不需要的插件并重启 DSH 可释放对应内存。
+              说明：管理后端内存占用较低，主要内存来自 DSH 主进程及各插件派生的常驻子进程（如上下文服务、浏览器 CDP 推流 worker 与移动端 sidecar）。RSS 含共享库页未重复扣除，合计可能高于容器实际物理占用。停用不需要的插件并重启 DSH 可释放对应内存。
             </div>
             {mem.topProcesses.length > 0 && (
               <div className="overflow-x-auto">
@@ -144,8 +168,10 @@ export function OverviewPage() {
                       <tr key={p.pid} className="border-b border-slate-100">
                         <td className="py-1.5 font-mono text-xs text-slate-500">{p.pid}</td>
                         <td className="text-xs text-slate-700">
-                          {p.label}
-                          {p.kind === 'plugin' && <Badge tone="yellow">插件派生</Badge>}
+                          <span className="inline-flex items-center gap-1.5">
+                            {p.label}
+                            {p.kind === 'plugin' && <Badge tone="yellow">插件派生</Badge>}
+                          </span>
                         </td>
                         <td className="text-right font-mono text-xs font-medium">{formatBytes(p.rssBytes)}</td>
                       </tr>
@@ -165,7 +191,7 @@ export function OverviewPage() {
               <div key={task.id} className="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-line hover:bg-slate-50 cursor-pointer" onClick={() => openTask(task.id)}>
                 <div className="min-w-0">
                   <div className="text-sm font-medium truncate">{task.label}</div>
-                  <div className="text-xs text-slate-500">{formatTime(task.startedAt, lang)} {task.error ? ` · ${task.error.slice(0, 80)}` : ''}</div>
+                  <div className="text-xs text-slate-500">{formatTime(task.startedAt)} {task.error ? ` · ${task.error.slice(0, 80)}` : ''}</div>
                 </div>
                 <Badge tone={task.status === 'running' ? 'blue' : task.status === 'success' ? 'green' : task.status === 'error' ? 'red' : 'yellow'}>
                   {task.status === 'running' ? '进行中' : task.status === 'success' ? '成功' : task.status === 'error' ? '失败' : '已取消'}
@@ -177,7 +203,16 @@ export function OverviewPage() {
       </Card>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Card className="!mb-0" title="运行环境工具链版本" actions={<span className="text-xs text-slate-500">{status.toolchains.loading ? '后台探测中…' : `共 ${status.toolchains.items.length} 项`}</span>}>
+        <Card
+          className="!mb-0"
+          title="运行环境工具链版本"
+          actions={(
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-slate-500">{status.toolchains.loading ? '后台探测中…' : `共 ${status.toolchains.items.length} 项`}</span>
+              <Button size="sm" disabled={toolchainRefreshing || status.toolchains.loading} onClick={() => void handleRefreshToolchains()}>重新探测</Button>
+            </div>
+          )}
+        >
           <div className="overflow-hidden">
             <table className="w-full table-fixed text-sm">
               <thead><tr className="text-left text-xs text-slate-500 border-b border-line"><th className="py-2 pr-4 w-32">工具</th><th className="py-2 text-right">版本</th></tr></thead>
@@ -204,7 +239,12 @@ export function OverviewPage() {
                 <tr className="border-b border-slate-100"><td className="py-2 pr-4 align-top text-slate-500 whitespace-nowrap">时区与编码</td><td className="py-2 align-top text-[11px] leading-5 text-right break-all">{String(status.envInfo.tz)} / {String(status.envInfo.lang)}</td></tr>
                 <tr className="border-b border-slate-100"><td className="py-2 pr-4 align-top text-slate-500 whitespace-nowrap">npm 源</td><td className="py-2 align-top font-mono text-[11px] leading-5 text-right break-all">{status.registry.effective}</td></tr>
                 <tr className="border-b border-slate-100"><td className="py-2 pr-4 align-top text-slate-500 whitespace-nowrap">密码策略</td><td className="py-2 align-top text-[11px] leading-5 text-right">{status.auth.envManaged ? '环境变量托管' : '本地配置（可改密）'}</td></tr>
-                <tr><td className="py-2 pr-4 align-top text-slate-500 whitespace-nowrap">运行实例数</td><td className="py-2 align-top text-[11px] leading-5 text-right">单实例模式（固定 3079）</td></tr>
+                <tr>
+                  <td className="py-2 pr-4 align-top text-slate-500 whitespace-nowrap">运行实例数</td>
+                  <td className="py-2 align-top text-[11px] leading-5 text-right">
+                    单实例模式（DSH 端口 {String(status.envInfo.dshPort ?? 3079)}{status.envInfo.port ? `，管理端口 ${String(status.envInfo.port)}` : ''}）
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>

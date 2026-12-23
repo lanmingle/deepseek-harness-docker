@@ -1,4 +1,4 @@
-// 全局 Toast 通知、Promise 确认弹窗与跨页面终端路径联动的 zustand store
+// 全局 Toast 通知与 Promise 确认弹窗的 zustand store
 import { create } from 'zustand';
 
 interface ToastItem {
@@ -18,34 +18,20 @@ interface ConfirmState extends ConfirmOptions {
   resolve: (value: boolean) => void;
 }
 
-const DEFAULT_FEEDBACK = {
-  toasts: [] as ToastItem[],
-  confirm: null as ConfirmState | null,
-  pendingTerminalCwd: null as string | null,
-};
-
-type FeedbackFields = {
+interface FeedbackStore {
   toasts: ToastItem[];
   confirm: ConfirmState | null;
-  pendingTerminalCwd: string | null;
-};
-
-type FeedbackActions = {
   pushToast: (message: string, tone?: ToastItem['tone']) => void;
   dismissToast: (id: number) => void;
   askConfirm: (options: ConfirmOptions) => Promise<boolean>;
   answerConfirm: (accepted: boolean) => void;
-  setPendingTerminalCwd: (cwd: string | null) => void;
-};
-
-type FeedbackStore = FeedbackFields & FeedbackActions;
+}
 
 let toastSeq = 0;
 
-/** 自定义 Hook：useFeedbackStore 提供状态或副作用封装。
- */
-export const useFeedbackStore = create<FeedbackStore>()((set) => ({
-  ...DEFAULT_FEEDBACK,
+export const useFeedbackStore = create<FeedbackStore>()((set, get) => ({
+  toasts: [],
+  confirm: null,
   pushToast: (message, tone = 'info') => {
     toastSeq += 1;
     const id = toastSeq;
@@ -56,16 +42,20 @@ export const useFeedbackStore = create<FeedbackStore>()((set) => ({
   },
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((item) => item.id !== id) })),
   askConfirm: (options) => new Promise<boolean>((resolve) => {
+    const previous = get().confirm;
+    // 新确认框覆盖旧确认框前先让旧 Promise 以取消结束，避免调用方永久悬挂
+    if (previous) {
+      previous.resolve(false);
+    }
     set({ confirm: { ...options, resolve } });
   }),
   answerConfirm: (accepted) => {
-    const current = useFeedbackStore.getState().confirm;
+    const current = get().confirm;
     if (current) {
       current.resolve(accepted);
     }
     set({ confirm: null });
   },
-  setPendingTerminalCwd: (cwd) => set({ pendingTerminalCwd: cwd }),
 }));
 
 export const showToast = (message: string, tone: ToastItem['tone'] = 'info'): void => {

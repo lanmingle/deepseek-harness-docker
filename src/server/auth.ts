@@ -21,6 +21,24 @@ export const hashPassword = (password: string): string => {
   return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
 };
 
+const scryptAsync = (password: string, salt: Buffer, keylen: number): Promise<Buffer> => {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, keylen, (err, derivedKey) => {
+      if (err) {
+        reject(err);
+      } else {
+        resolve(derivedKey);
+      }
+    });
+  });
+};
+
+const hashPasswordAsync = async (password: string): Promise<string> => {
+  const salt = crypto.randomBytes(16);
+  const hash = await scryptAsync(password, salt, 64);
+  return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
+};
+
 export const verifyPassword = (password: string, stored: string | null | undefined): boolean => {
   if (!stored) {
     return false;
@@ -36,6 +54,27 @@ export const verifyPassword = (password: string, stored: string | null | undefin
   }
   const actual = crypto.scryptSync(password, salt, expected.length);
   return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+};
+
+export const verifyPasswordAsync = async (password: string, stored: string | null | undefined): Promise<boolean> => {
+  if (!stored) {
+    return false;
+  }
+  const parts = stored.split('$');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') {
+    return false;
+  }
+  const salt = Buffer.from(parts[1], 'hex');
+  const expected = Buffer.from(parts[2], 'hex');
+  if (!salt.length || !expected.length) {
+    return false;
+  }
+  try {
+    const actual = await scryptAsync(password, salt, expected.length);
+    return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+  } catch {
+    return false;
+  }
 };
 
 export const isEnvManaged = (): boolean => {
@@ -54,31 +93,32 @@ export const ensurePasswordInitialized = (): void => {
   updateConfig((c) => { c.passwordHash = hashPassword(generated); });
   console.log('============================================================');
   console.log(`[manager] 未设置 ADMIN_PASSWORD，已生成随机管理密码（仅此一次明文显示）: ${generated}`);
-  console.log('[manager] 登录后可在「设置」中修改密码；该密码已加盐哈希持久化到 /data。');
+  console.log('[manager] 登录后可在「系统设置 → 账号安全」中修改密码；该密码已加盐哈希持久化到 /data。');
   console.log('============================================================');
 };
 
-export const checkPassword = (input: string): boolean => {
+export const checkPassword = async (input: string): Promise<boolean> => {
   if (typeof input !== 'string') {
     return false;
   }
   if (isEnvManaged()) {
     return safeEqual(input, process.env.ADMIN_PASSWORD!);
   }
-  return verifyPassword(input, getConfig().passwordHash);
+  return verifyPasswordAsync(input, getConfig().passwordHash);
 };
 
-export const changePassword = (oldPassword: string, newPassword: string): void => {
+export const changePassword = async (oldPassword: string, newPassword: string): Promise<void> => {
   if (isEnvManaged()) {
     throw new HttpError(403, '密码由环境变量 ADMIN_PASSWORD 托管，不能在页面修改');
   }
-  if (!checkPassword(oldPassword)) {
+  if (!(await checkPassword(oldPassword))) {
     throw new HttpError(400, '当前密码不正确');
   }
   if (!newPassword || !newPassword.trim()) {
     throw new HttpError(400, '新密码不能为空');
   }
-  updateConfig((c) => { c.passwordHash = hashPassword(newPassword); });
+  const nextHash = await hashPasswordAsync(newPassword);
+  updateConfig((c) => { c.passwordHash = nextHash; });
   clearAllSessions();
 };
 

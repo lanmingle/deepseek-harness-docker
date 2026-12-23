@@ -6,20 +6,12 @@
 @theme inline {
   /* 页面背景令牌 */
   --color-page: #f4f6fa;
-  /* 面板卡片背景令牌 */
-  --color-surface: #ffffff;
   /* 边框线令牌 */
   --color-line: #e2e8f0;
   /* 主色按钮令牌 */
   --color-brand: #2563eb;
   /* 主色悬停令牌 */
   --color-brand-hover: #1d4ed8;
-  /* 危险操作令牌 */
-  --color-danger: #dc2626;
-  /* 正文文字令牌 */
-  --color-ink: #1e293b;
-  /* 次要说明文字令牌 */
-  --color-muted: #64748b;
 }
 
 /* xterm 终端容器在弹性布局中铺满父容器高度的布局约束 */

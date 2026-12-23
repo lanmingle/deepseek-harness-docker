@@ -18,11 +18,12 @@ interface InstallInput {
   spec: string;
   saveExact: boolean;
   exempt?: boolean;
+  approvedBuilds?: string[];
 }
 
 export const apiPluginInstall = (input: InstallInput): Promise<{ taskId: string }> => {
   return request('/plugins/install', {
     method: 'POST',
-    body: { envId: input.envId, spec: input.spec, saveExact: input.saveExact, exempt: input.exempt },
+    body: { envId: input.envId, spec: input.spec, saveExact: input.saveExact, exempt: input.exempt, approvedBuilds: input.approvedBuilds },
   });
 };

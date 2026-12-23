@@ -1,4 +1,4 @@
-// 后台任务：任务状态机、命令执行与取消、日志缓冲及环境互斥锁
+// 后台任务：任务状态机、命令执行与取消、日志缓冲及环境与包缓存互斥锁
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -32,13 +32,43 @@ interface Handle {
 const handles = new Map<string, Handle>();
 const completedIds: string[] = [];
 const envLocks = new Map<string, string>();
+let storeLockLabel: string | null = null;
+const closedProcs = new WeakSet<ChildProcess>();
 
+const OPS_LOG_MAX_BYTES = 2 * 1024 * 1024;
+const OPS_LOG_KEEP_BYTES = 1024 * 1024;
+const CANCEL_TERM_WAIT_MS = 3000;
+const CANCEL_KILL_WAIT_MS = 1000;
+
+// 按字节截断操作审计日志并丢弃首半行，保留 UTF-8 完整且原子替换文件
 const trimOpsLog = (): void => {
   try {
     const file = paths.opsLogFile;
-    if (fs.existsSync(file) && fs.statSync(file).size > 2 * 1024 * 1024) {
-      const text = fs.readFileSync(file, 'utf8');
-      fs.writeFileSync(file, text.slice(-1024 * 1024), 'utf8');
+    if (!fs.existsSync(file)) {
+      return;
+    }
+    const size = fs.statSync(file).size;
+    if (size <= OPS_LOG_MAX_BYTES) {
+      return;
+    }
+    const buf = fs.readFileSync(file);
+    let cut = Math.max(0, buf.length - OPS_LOG_KEEP_BYTES);
+    const nl = buf.indexOf(0x0a, cut);
+    if (nl !== -1) {
+      cut = nl + 1;
+    } else {
+      while (cut < buf.length && (buf[cut] & 0xc0) === 0x80) {
+        cut++;
+      }
+    }
+    const kept = buf.subarray(Math.min(cut, buf.length));
+    const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+    try {
+      fs.writeFileSync(tmp, kept);
+      fs.renameSync(tmp, file);
+    } catch (e) {
+      try { fs.rmSync(tmp, { force: true }); } catch { }
+      throw e;
     }
   } catch { }
 };
@@ -69,24 +99,56 @@ export const appendTaskLog = (task: Task, line: string): void => {
   if (!line) {
     return;
   }
-  const clean = line.replace(/\r/g, '');
+  // 保留回车分隔的进度输出为独立行，避免直接删除 \r 导致多段进度粘连
+  const clean = line.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n+$/g, '');
+  if (!clean) {
+    return;
+  }
   task.logs.push(clean);
   if (task.logs.length > 600) {
     task.logs.splice(0, task.logs.length - 500);
   }
-  broadcast('tasklog', { taskId: task.id, line: clean });
-  process.stdout.write(`[task ${task.id}] ${clean}\n`);
+  process.stdout.write(`[task ${task.id}] ${clean.replace(/\n/g, ' ')}\n`);
 };
 
-export const getTask = (id: string): { task: Task; full: boolean } | null => {
+export const getTask = (id: string): { task: Task } | null => {
   const h = handles.get(id);
-  return h ? { task: h.task, full: true } : null;
+  return h ? { task: h.task } : null;
+};
+
+export const listRunningTasks = (): Task[] => {
+  const running: Task[] = [];
+  for (const h of handles.values()) {
+    if (h.task.status === 'running') {
+      running.push(h.task);
+    }
+  }
+  return running;
+};
+
+export const hasRunningTaskWhere = (pred: (t: Task) => boolean): boolean => {
+  for (const h of handles.values()) {
+    if (h.task.status === 'running' && pred(h.task)) {
+      return true;
+    }
+  }
+  return false;
 };
 
 export const listTasks = () => {
-  const all = Array.from(handles.values()).map((h) => h.task);
-  all.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-  return all.slice(0, 60).map(publicTask);
+  const running: Task[] = [];
+  const finished: Task[] = [];
+  for (const h of handles.values()) {
+    if (h.task.status === 'running') {
+      running.push(h.task);
+    } else {
+      finished.push(h.task);
+    }
+  }
+  running.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  finished.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  const rest = finished.slice(0, Math.max(0, 60 - running.length));
+  return [...running, ...rest].map(publicTask);
 };
 
 interface FinishTaskOptions {
@@ -98,17 +160,23 @@ interface FinishTaskOptions {
 
 export const finishTask = (opts: FinishTaskOptions): void => {
   const { task, status, error, result } = opts;
-  const h = handles.get(task.id);
-  if (h && h.task.status !== 'running' && h.task.status !== status) {
+  // endedAt 作为终态唯一标记，重复或并发调用直接忽略避免重复审计与广播
+  if (task.endedAt) {
     return;
   }
-  task.status = status;
+  const finalStatus: TaskStatus = task.status === 'cancelled' ? 'cancelled' : status;
+  task.status = finalStatus;
   task.endedAt = new Date().toISOString();
   if (error) {
     task.error = error;
   }
   if (result !== undefined) {
     task.result = result;
+  }
+  const h = handles.get(task.id);
+  if (h) {
+    h.procs.clear();
+    h.cancelHooks.length = 0;
   }
   completedIds.push(task.id);
   while (completedIds.length > 50) {
@@ -119,12 +187,22 @@ export const finishTask = (opts: FinishTaskOptions): void => {
   try {
     fs.mkdirSync(path.dirname(paths.opsLogFile), { recursive: true });
     trimOpsLog();
-    fs.appendFileSync(paths.opsLogFile, JSON.stringify({ time: task.endedAt, type: task.type, label: task.label, envId: task.envId, status, error: error || '' }) + '\n', 'utf8');
+    fs.appendFileSync(paths.opsLogFile, JSON.stringify({ time: task.endedAt, type: task.type, label: task.label, envId: task.envId, status: finalStatus, error: error || '' }) + '\n', 'utf8');
   } catch { }
 };
 
-export const onTaskCancel = (task: Task, hook: () => void | Promise<void>): void => {
-  handles.get(task.id)?.cancelHooks.push(hook);
+export const onTaskCancel = (task: Task, hook: () => void | Promise<void>): (() => void) => {
+  const h = handles.get(task.id);
+  if (!h) {
+    return () => { };
+  }
+  h.cancelHooks.push(hook);
+  return () => {
+    const idx = h.cancelHooks.indexOf(hook);
+    if (idx !== -1) {
+      h.cancelHooks.splice(idx, 1);
+    }
+  };
 };
 
 export interface RunCommandOptions {
@@ -139,6 +217,10 @@ interface RunCommandTaskParams {
   cmd: string;
   args: string[];
   opts?: RunCommandOptions;
+}
+
+interface StreamLineState {
+  buf: string;
 }
 
 export const runCommand = (params: RunCommandTaskParams): Promise<number> => {
@@ -161,48 +243,137 @@ export const runCommand = (params: RunCommandTaskParams): Promise<number> => {
       return reject(e);
     }
     h?.procs.add(child);
+    let settled = false;
+    const settle = (fn: () => void): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      fn();
+    };
     const logLine = (line: string) => {
       if (opts.logToTask !== false) {
         appendTaskLog(task, line);
       }
       opts.onLine?.(line);
     };
-    const attach = (stream: NodeJS.ReadableStream | null) => {
-      if (!stream) {
+    const flushState = (state: StreamLineState | null): void => {
+      if (!state) {
         return;
       }
-      let buf = '';
+      if (state.buf.trim()) {
+        logLine(state.buf);
+      }
+      state.buf = '';
+    };
+    const attach = (stream: NodeJS.ReadableStream | null): StreamLineState | null => {
+      if (!stream) {
+        return null;
+      }
+      const state: StreamLineState = { buf: '' };
       stream.on('data', (chunk: Buffer) => {
-        buf += chunk.toString('utf8');
+        state.buf += chunk.toString('utf8');
         let idx;
-        while ((idx = buf.indexOf('\n')) !== -1) {
-          const line = buf.slice(0, idx).replace(/\r$/, '');
-          buf = buf.slice(idx + 1);
+        while ((idx = state.buf.indexOf('\n')) !== -1) {
+          const line = state.buf.slice(0, idx).replace(/\r$/, '');
+          state.buf = state.buf.slice(idx + 1);
           if (line.trim()) {
             logLine(line);
           }
         }
-        if (buf.length > 65536) { logLine(buf); buf = ''; }
+        if (state.buf.length > 65536) {
+          logLine(state.buf);
+          state.buf = '';
+        }
       });
-      stream.on('end', () => { if (buf.trim()) {
-        logLine(buf);
-      } });
+      stream.on('end', () => { flushState(state); });
+      return state;
     };
-    attach(child.stdout);
-    attach(child.stderr);
+    const stdoutState = attach(child.stdout);
+    const stderrState = attach(child.stderr);
     child.on('error', (err) => {
       h?.procs.delete(child);
-      reject(err);
+      flushState(stdoutState);
+      flushState(stderrState);
+      settle(() => reject(err));
     });
-    child.on('exit', (code) => {
+    // close 在 stdio 全部结束之后触发，确保尾部输出已通过 onLine/logToTask 送达
+    child.on('close', (code) => {
       h?.procs.delete(child);
+      flushState(stdoutState);
+      flushState(stderrState);
+      closedProcs.add(child);
       if (task.status === 'cancelled') {
-        reject(new Error('任务已取消'));
-      }
-      else {
-        resolve(code ?? 1);
+        settle(() => reject(new Error('任务已取消')));
+      } else {
+        settle(() => resolve(code ?? 1));
       }
     });
+  });
+};
+
+const isProcessAlive = (p: ChildProcess): boolean => {
+  return p.exitCode === null && p.signalCode === null;
+};
+
+// 优先向进程组发信号，失败时回退单进程信号
+const signalProcess = (p: ChildProcess, signal: NodeJS.Signals): void => {
+  if (!isProcessAlive(p)) {
+    return;
+  }
+  if (p.pid && process.platform !== 'win32') {
+    try {
+      process.kill(-p.pid, signal);
+      return;
+    } catch {
+      // 进程组信号失败（如子进程非组长或已退出）时回退到单进程信号
+    }
+  }
+  try {
+    p.kill(signal);
+  } catch { }
+};
+
+// 等待一组子进程全部触发 close（stdio 已冲刷完毕），超时返回 false
+const waitForProcsExit = (procs: ChildProcess[], timeoutMs: number): Promise<boolean> => {
+  const pending = procs.filter((p) => !closedProcs.has(p));
+  if (pending.length === 0) {
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve) => {
+    let done = false;
+    let timer: NodeJS.Timeout | null = null;
+    const allClosed = (): boolean => {
+      return pending.every((p) => closedProcs.has(p));
+    };
+    const cleanup = (): void => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      for (const p of pending) {
+        p.off('close', onStateChange);
+        p.off('error', onStateChange);
+      }
+    };
+    const finish = (exited: boolean): void => {
+      if (done) {
+        return;
+      }
+      done = true;
+      cleanup();
+      resolve(exited);
+    };
+    const onStateChange = (): void => {
+      if (allClosed()) {
+        finish(true);
+      }
+    };
+    timer = setTimeout(() => { finish(allClosed()); }, timeoutMs);
+    for (const p of pending) {
+      p.on('close', onStateChange);
+      p.on('error', onStateChange);
+    }
   });
 };
 
@@ -212,30 +383,28 @@ export const cancelTask = async (taskId: string): Promise<boolean> => {
     return false;
   }
   h.task.status = 'cancelled';
+  // 先快照钩子，避免等待子进程退出期间被并发 finishTask 清空而跳过取消钩子
+  const hooks = [...h.cancelHooks];
   const procs = Array.from(h.procs);
   for (const p of procs) {
-    try { if (p.pid && process.platform !== 'win32') {
-      process.kill(-p.pid, 'SIGTERM');
-    } else {
-      p.kill('SIGTERM');
-    } } catch { }
+    signalProcess(p, 'SIGTERM');
   }
-  setTimeout(() => {
-    for (const p of procs) {
-      if (p.exitCode === null && !p.killed) {
-        try { if (p.pid && process.platform !== 'win32') {
-          process.kill(-p.pid, 'SIGKILL');
-        } else {
-          p.kill('SIGKILL');
-        } } catch { }
+  if (procs.length > 0) {
+    const termExited = await waitForProcsExit(procs, CANCEL_TERM_WAIT_MS);
+    if (!termExited) {
+      for (const p of procs) {
+        signalProcess(p, 'SIGKILL');
       }
+      await waitForProcsExit(procs, CANCEL_KILL_WAIT_MS);
     }
-  }, 3000).unref();
-  for (const hook of h.cancelHooks) {
+  }
+  for (const hook of hooks) {
     try { await hook(); } catch { }
   }
-  appendTaskLog(h.task, '[manager] 任务已被用户取消');
-  finishTask({ task: h.task, status: 'cancelled', error: '任务已取消' });
+  if (!h.task.endedAt) {
+    appendTaskLog(h.task, '[manager] 任务已被用户取消');
+    finishTask({ task: h.task, status: 'cancelled', error: '任务已取消' });
+  }
   return true;
 };
 
@@ -253,4 +422,15 @@ export const releaseEnvLock = (envId: string): void => {
 
 export const lockedEnvIds = (): string[] => {
   return Array.from(envLocks.keys());
+};
+
+export const acquireStoreLock = (label: string): void => {
+  if (storeLockLabel) {
+    throw new HttpError(409, `包管理缓存正在执行任务「${storeLockLabel}」，请等待完成后再操作`);
+  }
+  storeLockLabel = label;
+};
+
+export const releaseStoreLock = (): void => {
+  storeLockLabel = null;
 };

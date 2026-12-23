@@ -8,12 +8,12 @@ import { getRequestListener } from '@hono/node-server';
 import { createAdminApp } from './app';
 import { checkSessionHeaders } from './auth';
 import { getConfig } from './config';
-import { isDshHttpReady, getDshStatus } from './dsh';
+import { isDshHttpReady, getDshStatus, stopProcessNow } from './dsh';
 import { addSseClient } from './events';
 import { resolveSafePath } from './files';
 import { paths } from './paths';
 import { proxy, handlePageRequest } from './proxy';
-import { ensureDefaultEnvironment, startDshFlow, stopDshFlow } from './services';
+import { ensureDefaultEnvironment, startDshFlow } from './services';
 import { handleTerminalUpgrade, closeAllTerminals } from './terminal';
 import { initToolchains } from './toolchains';
 
@@ -43,16 +43,19 @@ const redirect = (res: http.ServerResponse, location: string): void => {
   res.end();
 };
 
+/** 转义 HTML 文本中的特殊字符，防止日志摘要注入页面结构。 */
+const escapeHtml = (text: string): string => {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+};
+
+/** 返回 SPA 静态资源；urlPath 由调用方单次解码后传入，避免二次解码绕过目录边界。 */
 const serveAsset = (res: http.ServerResponse, urlPath: string): void => {
-  let rel = '';
-  // 路径解码失败时直接返回 400，避免异常穿透导致进程退出
-  try {
-    rel = decodeURIComponent(urlPath).replace(/^\/+/, '');
-  } catch {
-    res.writeHead(400);
-    res.end('Bad Request');
-    return;
-  }
+  const rel = urlPath.replace(/^\/+/, '');
   const base = path.resolve(paths.publicDir);
   const full = path.resolve(base, rel);
   if (full !== base && !full.startsWith(base + path.sep)) {
@@ -70,16 +73,35 @@ const serveAsset = (res: http.ServerResponse, urlPath: string): void => {
   });
 };
 
+/** 返回非就绪状态引导页：仅 starting 状态自动刷新，error/stopped 展示中文状态与转义后的退出摘要。 */
 const serveStartingPage = (res: http.ServerResponse): void => {
   const st = getDshStatus();
-  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="refresh" content="3"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DSH 正在启动</title>
+  const isStarting = st.state === 'starting';
+  const isError = st.state === 'error';
+  const title = isStarting ? 'DSH 正在启动' : isError ? 'DSH 启动异常' : 'DSH 已停止';
+  const heading = isStarting ? 'DSH 正在准备中' : isError ? 'DSH 启动异常' : 'DSH 已停止';
+  let statusLine = '当前状态：正在启动';
+  if (isError) {
+    statusLine = `当前状态：上次启动异常${st.lastExit ? '（' + escapeHtml(String(st.lastExit)) + '）' : ''}，请检查日志`;
+  } else if (!isStarting) {
+    statusLine = '当前状态：已停止';
+  }
+  const refreshMeta = isStarting ? '<meta http-equiv="refresh" content="3">' : '';
+  const hint = isStarting
+    ? '<p>本页每 3 秒自动刷新，就绪后自动进入工作台</p>'
+    : '<p>请进入管理后台查看日志并手动启动，本页不会自动刷新</p>';
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">${refreshMeta}<meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
   <style>body{font-family:system-ui,"Microsoft YaHei",sans-serif;background:#f5f7fa;color:#222;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}.card{background:#fff;padding:36px 44px;border-radius:12px;box-shadow:0 4px 24px rgba(0,0,0,.08);text-align:center}h2{margin:0 0 12px}p{color:#666;margin:8px 0}a{display:inline-block;margin-top:18px;color:#2563eb;text-decoration:none}</style></head>
-  <body><div class="card"><h2>DSH 正在准备中</h2><p>当前状态：${st.state === 'starting' ? '正在启动' : st.state === 'error' ? '上次启动异常，请检查日志' : '已停止'}</p><p>本页每 3 秒自动刷新，就绪后自动进入工作台</p><a href="/__admin/">进入管理后台查看详情</a></div></body></html>`;
+  <body><div class="card"><h2>${heading}</h2><p>${statusLine}</p>${hint}<a href="/__admin/">进入管理后台查看详情</a></div></body></html>`;
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(html);
 };
 
+/** 判断路径是否命中公开免登录前缀；含编码斜杠、反斜杠或 .. 段的路径一律不豁免。 */
 const isPublicPrefix = (pathname: string): boolean => {
+  if (!pathname || /\\/.test(pathname) || /%2f|%5c/i.test(pathname) || pathname.split('/').includes('..')) {
+    return false;
+  }
   const prefixes = getConfig().publicPathPrefixes || [];
   return prefixes.some((p) => {
     if (!p || p === '/') {
@@ -90,13 +112,23 @@ const isPublicPrefix = (pathname: string): boolean => {
   });
 };
 
+/** HTTP 与 WebSocket 共用的公开路径判断：原始路径含编码斜杠或反斜杠时不走免登录。 */
+const isPublicPath = (rawPathname: string, decodedPathname: string): boolean => {
+  if (/%2f|%5c/i.test(rawPathname) || /\\/.test(rawPathname)) {
+    return false;
+  }
+  return isPublicPrefix(decodedPathname);
+};
+
 const app = createAdminApp();
 const honoListener = getRequestListener(app.fetch);
 
 const handleHttpRequest = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
   let u: URL;
   try { u = new URL(req.url || '/', 'http://admin.local'); } catch { res.writeHead(400); res.end(); return; }
-  let pathname = u.pathname;
+  const rawPathname = u.pathname;
+  let pathname = rawPathname;
+  // 仅在此处解码一次，后续路由判断与静态资源都使用解码后的路径
   try { pathname = decodeURIComponent(pathname); } catch { }
 
   if (pathname === '/__admin/healthz') {
@@ -111,7 +143,7 @@ const handleHttpRequest = async (req: http.IncomingMessage, res: http.ServerResp
 
   if (pathname.startsWith('/__admin/')) {
     if (pathname === '/__admin/api/events') {
-      if (!checkSessionHeaders(req.headers)) { sendJson(res, 401, { ok: false, error: '未登录' }); return; }
+      if (!checkSessionHeaders(req.headers)) { sendJson(res, 401, { ok: false, error: '未登录或会话已过期' }); return; }
       addSseClient(res);
       return;
     }
@@ -120,16 +152,28 @@ const handleHttpRequest = async (req: http.IncomingMessage, res: http.ServerResp
       return;
     }
     if (pathname === '/__admin/api/files/download') {
-      if (!checkSessionHeaders(req.headers)) { sendJson(res, 401, { ok: false, error: '未登录' }); return; }
+      if (!checkSessionHeaders(req.headers)) { sendJson(res, 401, { ok: false, error: '未登录或会话已过期' }); return; }
       try {
         const full = resolveSafePath(u.searchParams.get('path') || '');
-        if (!fs.existsSync(full) || !fs.statSync(full).isFile()) { sendJson(res, 404, { ok: false, error: '文件不存在' }); return; }
+        let st: fs.Stats;
+        try {
+          st = fs.statSync(full);
+        } catch {
+          sendJson(res, 404, { ok: false, error: '文件不存在' });
+          return;
+        }
+        if (!st.isFile()) { sendJson(res, 404, { ok: false, error: '文件不存在' }); return; }
         const base = path.basename(full);
         res.writeHead(200, {
           'Content-Type': 'application/octet-stream',
-          'Content-Length': fs.statSync(full).size,
+          'Content-Length': st.size,
           'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(base)}`,
         });
+        // 0 字节文件无需创建读取流
+        if (st.size === 0) {
+          res.end();
+          return;
+        }
         const stream = fs.createReadStream(full);
         stream.on('error', () => { try { res.end(); } catch { } });
         stream.pipe(res);
@@ -139,14 +183,14 @@ const handleHttpRequest = async (req: http.IncomingMessage, res: http.ServerResp
       return;
     }
     if (pathname === '/__admin/api/storage/download-log') {
-      if (!checkSessionHeaders(req.headers)) { sendJson(res, 401, { ok: false, error: '未登录' }); return; }
+      if (!checkSessionHeaders(req.headers)) { sendJson(res, 401, { ok: false, error: '未登录或会话已过期' }); return; }
       // 日志下载整体包裹异常处理，避免文件轮转或读取失败导致未捕获异常
       try {
         const file = paths.dshLogFile;
         if (!fs.existsSync(file)) { sendJson(res, 404, { ok: false, error: '日志文件不存在' }); return; }
+        // 不预设 Content-Length，按 chunked 流式输出以兼容日志并发追加与轮转
         res.writeHead(200, {
           'Content-Type': 'text/plain; charset=utf-8',
-          'Content-Length': fs.statSync(file).size,
           'Content-Disposition': 'attachment; filename="dsh.log"',
         });
         const stream = fs.createReadStream(file);
@@ -175,14 +219,14 @@ const handleHttpRequest = async (req: http.IncomingMessage, res: http.ServerResp
   }
 
   // DSH 反代路由
-  const pub = isPublicPrefix(pathname);
+  const pub = isPublicPath(rawPathname, pathname);
   if (!pub && !checkSessionHeaders(req.headers)) {
     const wantsHtml = req.method === 'GET' && String(req.headers.accept || '').includes('text/html');
     if (wantsHtml) {
       redirect(res, '/__admin/login?from=' + encodeURIComponent(req.url || '/'));
     }
     else {
-      sendJson(res, 401, { ok: false, error: 'Unauthorized' });
+      sendJson(res, 401, { ok: false, error: '未登录或会话已过期' });
     }
     return;
   }
@@ -229,8 +273,10 @@ server.keepAliveTimeout = 65000;
 server.headersTimeout = 70000;
 
 server.on('upgrade', (req, socket, head) => {
-  let pathname = '/';
-  try { pathname = new URL(req.url || '/', 'http://admin.local').pathname; } catch { }
+  let rawPathname = '/';
+  try { rawPathname = new URL(req.url || '/', 'http://admin.local').pathname; } catch { }
+  let pathname = rawPathname;
+  try { pathname = decodeURIComponent(rawPathname); } catch { }
   const fail = (code: number, text: string) => {
     try {
       socket.end(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
@@ -243,10 +289,10 @@ server.on('upgrade', (req, socket, head) => {
     handleTerminalUpgrade(req, socket, head);
     return;
   }
-  if (pathname.startsWith('/__admin')) {
+  if (pathname.startsWith('/__admin') || rawPathname.startsWith('/__admin')) {
     return fail(404, 'Not Found');
   }
-  if (!isPublicPrefix(pathname) && !checkSessionHeaders(req.headers)) {
+  if (!isPublicPath(rawPathname, pathname) && !checkSessionHeaders(req.headers)) {
     return fail(401, 'Unauthorized');
   }
   if (!isDshHttpReady()) {
@@ -266,7 +312,6 @@ const shutdown = async (signal: string): Promise<void> => {
   shuttingDown = true;
   console.log(`[manager] 收到 ${signal}，正在停止 DSH 子进程并退出...`);
   try {
-    const { stopProcessNow } = await import('./dsh');
     closeAllTerminals();
     await stopProcessNow();
   } catch { }
